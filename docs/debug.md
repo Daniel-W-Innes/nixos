@@ -15,6 +15,7 @@ This file is the index — always read in full. Load a topic file only when the 
 | journal labels missing/wrong, `unit` label, `init.scope`, `service_name` values, trimmed JSON fields | `docs/debug/journal.md` | "Journal data: live reality vs. repo intent" |
 | "is this error real?", constant background errors, podman exporters, `[TTM]`, loki self-echoes, stuck `up=0` targets | `docs/debug/known-noise.md` | "Known noise — ignore, don't chase" |
 | units failed after `nixos-rebuild switch`, same-second timeout cluster, container recreation | `docs/debug/switch-storms.md` | "Switch storms: units failed after `nixos-rebuild switch`" |
+| `postgresql-setup` fails on switch, `collation version mismatch`, `template1`, `Dependency failed for PostgreSQL`, new `ensureDatabases` entry | `docs/issues/19-postgresql-collation-mismatch.md` | — |
 | LogQL, label discovery, `query_loki_stats`, oversized results, parse script | `docs/debug/loki.md` | "Loki playbook (mcp-grafana)" |
 | PromQL, alert rules, `up`/`rate`/`count_over_time` baselines, node_exporter devices, openvpn status staleness signals, `activeAt` | `docs/debug/prometheus.md` | "Prometheus playbook (mcp-grafana)" |
 | exporter green but data frozen, konnected, `entity_state_timestamp` missing/stale, `unknown event type`, `scrape_ok` dips, upstream SSE/API payload changed (`id` vs `name_id`), Influx bucket stopped receiving writes with zero failed writes | `docs/debug/schema-drift.md` | — |
