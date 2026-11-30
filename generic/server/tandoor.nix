@@ -1,5 +1,6 @@
 {
   config,
+  lib,
   pkgs,
   secretsDir,
   ...
@@ -59,6 +60,18 @@
     # SECRET_KEY only from the environment, so the agenix env file is wired
     # in at the unit level.
     serviceConfig.EnvironmentFile = [ config.age.secrets.tandoor-env.path ];
+
+    # The module sets GUNICORN_CMD_ARGS to only --bind=..., leaving gunicorn
+    # on its defaults: one sync worker and a 30s request timeout. The
+    # 2026-11-29 open-data import ran past 30s, the master aborted the worker
+    # mid-commit (WORKER TIMEOUT -> handle_abort -> SystemExit), and postgres
+    # rolled the whole import back. mkAfter: systemd's later Environment
+    # entries win, so this replaces the module's GUNICORN_CMD_ARGS (bind is
+    # rebuilt from the module's own address/port) and adds a generous timeout
+    # plus a second worker, so long imports stop blocking the entire UI.
+    serviceConfig.Environment = lib.mkAfter [
+      "GUNICORN_CMD_ARGS=--bind=${config.services.tandoor-recipes.address}:${toString config.services.tandoor-recipes.port} --timeout=600 --workers=2"
+    ];
 
     # postgresql.target, not postgresql.service: a Requires on the service
     # would leave tandoor dependency-failed if postgres ever restarts
