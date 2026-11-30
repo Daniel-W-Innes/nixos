@@ -65,13 +65,13 @@
     # on its defaults: one sync worker and a 30s request timeout. The
     # 2026-11-29 open-data import ran past 30s, the master aborted the worker
     # mid-commit (WORKER TIMEOUT -> handle_abort -> SystemExit), and postgres
-    # rolled the whole import back. mkAfter: systemd's later Environment
-    # entries win, so this replaces the module's GUNICORN_CMD_ARGS (bind is
-    # rebuilt from the module's own address/port) and adds a generous timeout
-    # plus a second worker, so long imports stop blocking the entire UI.
-    serviceConfig.Environment = lib.mkAfter [
-      "GUNICORN_CMD_ARGS=--bind=${config.services.tandoor-recipes.address}:${toString config.services.tandoor-recipes.port} --timeout=600 --workers=2"
-    ];
+    # rolled the whole import back. Override through the environment attrset
+    # (serialized with quoting, same channel as the module's own vars), NOT
+    # serviceConfig.Environment: that list is written verbatim and systemd
+    # splits unquoted Environment= values on whitespace, silently dropping
+    # "--timeout=600" and "--workers=2" as invalid variable assignments (the
+    # first attempt at this fix did exactly that and the import kept dying).
+    environment.GUNICORN_CMD_ARGS = lib.mkForce "--bind=${config.services.tandoor-recipes.address}:${toString config.services.tandoor-recipes.port} --timeout=600 --workers=2";
 
     # postgresql.target, not postgresql.service: a Requires on the service
     # would leave tandoor dependency-failed if postgres ever restarts
