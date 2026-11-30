@@ -121,6 +121,9 @@ in
   mixarr = {
     inherit (config.services.mixarr) enable port;
   };
+  tandoor = {
+    inherit (config.services.tandoor-recipes) enable port;
+  };
   immich = {
     inherit (config.services.immich) enable host port;
   };

@@ -8,7 +8,7 @@ Personal NixOS configuration flake for three machines (single `x86_64-linux` sys
 
 | Host | Type | Notes |
 |------|------|-------|
-| `melon` | server | Self-hosted services behind traefik (forgejo, arr stack, searx, immich, ...) |
+| `melon` | server | Self-hosted services behind traefik (forgejo, arr stack, searx, immich, tandoor, ...) |
 | `onion` | desktop | hyprland + quickshell, steam, forgejo runner, mcp-grafana (MCP to the observability stack), one AudioMuse worker replica (worker-only role) |
 | `cucamelon` | laptop | Secure Boot via lanzaboote |
 
@@ -41,11 +41,14 @@ nix flake update
 # agenix is no longer in nixpkgs — run it from the upstream flake. The CLI finds
 # recipients via AGENIX_RULES (this repo keeps them in secrets/secrets.nix, which
 # is NOT found from the repo root by default). Verify recipients with -c.
-AGENIX_RULES=secrets/secrets.nix nix run github:ryantm/agenix#agenix -- -e secrets/foo.age
+# Note: agenix 0.18 resolves FILE relative to the rules file's directory, so pass
+# the basename — the rules keys are basenames, `-e secrets/foo.age` fails with
+# 'attribute missing'.
+AGENIX_RULES=secrets/secrets.nix nix run github:ryantm/agenix#agenix -- -e foo.age
 AGENIX_RULES=secrets/secrets.nix nix run github:ryantm/agenix#agenix -- -r
 AGENIX_RULES=secrets/secrets.nix nix run github:ryantm/agenix#agenix -- -c
 # Non-interactive create/overwrite (no decrypt needed — piped input replaces the secret):
-printf 'SESSION_SECRET=...\n' | AGENIX_RULES=secrets/secrets.nix nix run github:ryantm/agenix#agenix -- -e secrets/foo.age
+printf 'SESSION_SECRET=...\n' | AGENIX_RULES=secrets/secrets.nix nix run github:ryantm/agenix#agenix -- -e foo.age
 
 # VM switch tests (docs/testing.md): boot a host's config in a VM and run
 # switch-to-configuration test inside it. Smoke mode shares no host state (CI-safe);

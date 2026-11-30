@@ -19,5 +19,6 @@ _:
     ./forgejo.nix
     ./uptime.nix
     ./mixarr.nix
+    ./tandoor.nix
   ];
 }

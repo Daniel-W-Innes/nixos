@@ -201,4 +201,8 @@ in
     publicKeys = users ++ systems;
     armor = true;
   };
+  "tandoor-env.age" = {
+    publicKeys = users ++ systems;
+    armor = true;
+  };
 }
