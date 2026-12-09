@@ -20,6 +20,7 @@ This file is the index — always read in full. Load a topic file only when the 
 | exporter green but data frozen, konnected, `entity_state_timestamp` missing/stale, `unknown event type`, `scrape_ok` dips, upstream SSE/API payload changed (`id` vs `name_id`), Influx bucket stopped receiving writes with zero failed writes | `docs/debug/schema-drift.md` | — |
 | open gaps, expected/pending failures, MTU permanence, broken exporters | `docs/debug/planned-fixes.md` | "Planned fixes (gaps future sessions should expect, not be surprised by)" |
 | `pia-port-forward` failures, PIA PF API, forwarded port missing from transmission, `vpn-confinement-*` units, `pia0`/`vh-`/`vn-` interfaces | `docs/debug/transmission.md` | — |
+| onion VPN won't connect/no tray icon, `pia-nm-profile`, nm-applet, `pia-vpn` NM connection, missing VPN menu entry | `docs/debug/pia-desktop.md` | — |
 | how a session should go, worked walkthrough, 2026-09-03 timeline | `docs/debug/worked-example.md` | "Worked example (abridged)" |
 
 The sections that stay here (old citations still resolve): **Topology cheat sheet** (hosts table), **Datasource UIDs**, **Time and anchors**, **Workflow rules**.

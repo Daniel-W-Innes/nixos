@@ -1,4 +1,4 @@
-{ pkgs, ... }:
+{ lib, pkgs, ... }:
 
 {
   home.packages = with pkgs; [
@@ -30,6 +30,32 @@
   };
   services.hyprpolkitagent.enable = true;
   services.mako.enable = true;
+
+  # NetworkManager tray applet — the PIA VPN on/off toggle lives in its menu
+  # (generic/pia.nix). It renders in the quickshell bar's Tray widget as a
+  # StatusNotifierItem (nixpkgs builds nm-applet with ayatana-appindicator).
+  # UWSM activates graphical-session.target, so no exec-once needed.
+  systemd.user.services.nm-applet = {
+    Unit = {
+      Description = "NetworkManager applet";
+      After = [ "graphical-session.target" ];
+      PartOf = [ "graphical-session.target" ];
+    };
+    Service = {
+      ExecStart = lib.getExe pkgs.networkmanagerapplet;
+      # The applet is referenced only by this unit, so its share/ (which holds
+      # the nm-* tray icons under icons/hicolor) is in no profile and every
+      # GTK icon lookup fails — the tray shows GTK's purple image-missing
+      # placeholder. Point XDG_DATA_DIRS at the applet's icons plus a real
+      # hicolor index and the Adwaita fallback theme.
+      Environment = [
+        "XDG_DATA_DIRS=${pkgs.networkmanagerapplet}/share:${pkgs.hicolor-icon-theme}/share:${pkgs.adwaita-icon-theme}/share:%h/.nix-profile/share:/run/current-system/sw/share"
+      ];
+    };
+    Install = {
+      WantedBy = [ "graphical-session.target" ];
+    };
+  };
   xdg.configFile = {
     "hypr/hyprland.conf".source = ./hyprland/hyprland.conf;
   };

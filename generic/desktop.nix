@@ -17,6 +17,7 @@ _:
     ./smartd.nix
     ./borgmatic.nix
     ./podman.nix
+    ./pia.nix
     ./server/audiomuse.nix
     ./forgejoRunner.nix
     ./lokiShipper.nix

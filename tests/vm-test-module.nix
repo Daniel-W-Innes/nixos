@@ -36,6 +36,9 @@ let
     # Wifi declarative profiles need the wifi.age EnvironmentFile; the VM
     # has no wifi hardware.
     "^NetworkManager-ensure-profiles\\.service$"
+    # PIA profile importer needs the agenix VPN secrets (absent in smoke
+    # mode); the VPN is meaningless in the restricted-network VM anyway.
+    "^pia-nm-profile\\.service$"
     ".*(forgejo|gitea-runner).*"
     ".*(transmission|sonarr|radarr|prowlarr|lidarr|bazarr|readarr|flaresolverr|decluttarr|mixarr).*"
     ".*(proton|wireguard|gluetun).*"
