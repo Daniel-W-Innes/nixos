@@ -375,7 +375,9 @@ in
     navidrome = {
       enable = true;
       group = "media";
-      plugins = [ audiomuseaiPlugin ];
+      # nixos-26.11: `plugins` is gone; withPlugins takes the built-in
+      # plugin scope and returns the final list (custom plugins allowed).
+      withPlugins = _: [ audiomuseaiPlugin ];
       settings = {
         EnableInsightsCollector = true;
         MusicFolder = "/mnt/media/music";

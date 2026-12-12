@@ -12,7 +12,7 @@ Personal NixOS configuration flake for three machines (single `x86_64-linux` sys
 | `onion` | desktop | hyprland + quickshell, steam, forgejo runner, mcp-grafana (MCP to the observability stack), one AudioMuse worker replica (worker-only role) |
 | `cucamelon` | laptop | Secure Boot via lanzaboote |
 
-Pinned to `nixpkgs/nixos-26.05` and `home-manager/release-26.05`; home-manager and agenix `follow` nixpkgs. There is no devShell — the repo is the config itself. Deployed by running `nixos-rebuild switch --flake .` on each machine (hostname matches the `nixosConfigurations` attr name).
+Pinned to `nixpkgs/nixos-26.11` and `home-manager/release-26.11`; home-manager and agenix `follow` nixpkgs. There is no devShell — the repo is the config itself. Deployed by running `nixos-rebuild switch --flake .` on each machine (hostname matches the `nixosConfigurations` attr name).
 
 A broader view of the infra lives in `docs/`: `docs/debug.md` (the always-read debug index: topology incl. the flake-unmanaged pumpkin NAS and radish UniFi controller, datasource UIDs, time anchoring, workflow rules, and a symptom→topic table) and `docs/debug/` (per-symptom playbooks — transmission, forgejo, journal, loki, prometheus, switch storms, known noise, planned fixes, worked example; read the index first, then only the topic files the symptom matches), `docs/issues/` (known problems, dated), `docs/reports/` (post-incident write-ups). Read these before debugging a service — the answer is often already there.
 
@@ -68,7 +68,7 @@ There is no devShell (the repo is the config, not a package), so `nix develop` i
 Comma is for interactive humans at a shell — it maps a bare command name to a package, nice to type but fragile to script (it depends on the nix-index database, and the command name alone is ambiguous). For anything Claude Code runs, use the explicit `nix shell nixpkgs#<pkg> -c <cmd>` form instead.
 - `nix-shell -p <pkg>` — interactive shell with a package; add `--run '<cmd>'` for non-interactive use (the `docs/debug.md` pattern).
 
-These resolve against the unstable nixpkgs channel/registry, not this repo's pinned `nixos-26.05` — fine for scratch tooling, but not where versions must match the flake's closure.
+These resolve against the unstable nixpkgs channel/registry, not this repo's pinned `nixos-26.11` — fine for scratch tooling, but not where versions must match the flake's closure.
 
 ## Architecture
 

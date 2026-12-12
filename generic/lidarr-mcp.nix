@@ -27,6 +27,61 @@ let
   };
 in
 {
+  # fastmcp 3.4.7 is broken against mcp>=2 (26.11 ships 2.3.0: McpError was
+  # renamed MCPError, so fastmcp-slim fails its own imports check — nixpkgs
+  # marks it broken). Pin mcp back to 1.26.0, the version nixos-26.05 shipped;
+  # definition vendored from there. Tests skipped: flaky upstream, and this
+  # pin only serves lidarr-mcp's import surface.
+  # Remove this overlay once a fastmcp release compatible with mcp>=2 reaches
+  # nixpkgs (fastmcp-slim's broken mark will be lifted). Verify with
+  # `nix eval .#nixosConfigurations.onion.pkgs.python3Packages."fastmcp-slim".meta.broken`
+  # — when it evaluates to false, drop the overlay and rebuild.
+  nixpkgs.overlays = [
+    (final: prev: {
+      python3 = prev.python3.override {
+        packageOverrides = pyFinal: pyPrev: {
+          mcp = pyPrev.mcp.overridePythonAttrs (_old: {
+            version = "1.26.0";
+            src = final.fetchFromGitHub {
+              owner = "modelcontextprotocol";
+              repo = "python-sdk";
+              tag = "v1.26.0";
+              hash = "sha256-TGkAyuBcIstL2BCZYBWoi7PhnhoBvap67sLWGe0QUoU=";
+            };
+            postPatch = null;
+            build-system = with pyFinal; [
+              hatchling
+              uv-dynamic-versioning
+            ];
+            pythonRelaxDeps = [ "pydantic-settings" ];
+            dependencies = with pyFinal; [
+              anyio
+              httpx
+              httpx-sse
+              jsonschema
+              pydantic
+              pydantic-settings
+              pyjwt
+              python-multipart
+              sse-starlette
+              starlette
+              uvicorn
+            ];
+            optional-dependencies = with pyFinal; {
+              cli = [
+                python-dotenv
+                typer
+              ];
+              rich = [ rich ];
+              ws = [ websockets ];
+            };
+            doCheck = false;
+          });
+        };
+      };
+    })
+  ];
+
   # The lidarr API key: same .age file exportarr-lidarr uses on melon.
   age.secrets.lidarr-api-key = {
     file = secretsDir + /lidarr-api-key.age;

@@ -11,6 +11,16 @@ let
   cfg = config.services.bookorbit;
 in
 {
+  # nixpkgs 26.11 added an upstream services.bookorbit (native systemd
+  # service + local postgres). This repo's module predates it and keeps
+  # bookorbit containerized (pgvector container + bookorbit-net), so
+  # disable the upstream module to avoid the duplicate option declaration.
+  # Keep as long as bookorbit runs containerized below; remove this line
+  # together with the module if bookorbit is ever migrated to the upstream
+  # native service (requires migrating postgres data out of the pgvector
+  # container and reworking the env secret / traefik target).
+  disabledModules = [ "services/web-apps/bookorbit.nix" ];
+
   options.services.bookorbit = {
     enable = mkEnableOption "BookOrbit digital reading service";
 

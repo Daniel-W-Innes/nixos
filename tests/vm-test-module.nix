@@ -126,7 +126,8 @@ in
     restrictNetwork = true;
     forwardPorts = lib.mkForce [ ];
 
-    msize = lib.mkIf withHostState 262144;
+    # nixos-26.11 removed virtualisation.msize (9p msize is no longer
+    # configurable); the per-mount msize= option in lower9pOptions remains.
 
     qemu.options = lib.optionals withHostState [
       "-virtfs local,path=/var/lib,mount_tag=host-var-lib,security_model=passthrough,readonly=on"
