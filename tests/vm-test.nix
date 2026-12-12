@@ -125,7 +125,9 @@ let
   # loader.
   bootloaderCheck = ''
     machine.succeed("test -e /boot/loader/loader.conf")
-    machine.succeed("test -e /boot/loader/entries/nixos-generation-1.conf")
+    # nixos-26.11: systemd-boot entries are named by content hash
+    # (nixos-<sha256>.conf) instead of nixos-generation-<N>.conf.
+    machine.succeed('test -n "$(ls /boot/loader/entries/nixos-*.conf)"')
     machine.succeed("test -e /sys/firmware/efi/efivars/LoaderEntrySelected-4a67b082-0a4c-41cf-b6c7-440b29bb8c4f")
   '';
 
