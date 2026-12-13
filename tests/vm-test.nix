@@ -408,6 +408,17 @@ let
                 (baseSystem.pkgs.path + "/nixos/lib/testing/nixos-test-base.nix")
                 (baseSystem.pkgs.path + "/nixos/modules/testing/test-instrumentation.nix")
                 (import ./vm-test-module.nix { inherit withHostState; })
+                # Cross-release transitions (e.g. a 26.05 base against a
+                # 26.11 PR) cannot run in this VM: switch-to-configuration-ng
+                # reexecs PID 1 when the target toplevel's systemd differs
+                # from the running one (or its /etc/systemd/system.conf
+                # content differs), and in the VM that reexec breaks the
+                # driver's virtiofs mounts — local-fs.target fails, its
+                # OnFailure reaches emergency.target, and the teardown kills
+                # the driver's shell mid-switch (2026-12-12 hang; full
+                # diagnosis in docs/testing.md). The test therefore only
+                # covers same-release transitions; smoke mode remains the
+                # cross-release switch check.
               ];
             };
           in

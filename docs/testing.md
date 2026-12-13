@@ -130,6 +130,20 @@ toplevel again).
   with the VM adapter — not the host's own deployed toplevel (which cannot be
   adapted post-hoc without its module source). The deployed config is
   represented by the live state in the state modes instead.
+- **Transition tests only work for same-release diffs.** On a cross-release
+  transition (e.g. 26.05 base vs 26.11 PR), `switch-to-configuration-ng`
+  reexecs PID 1 — the target toplevel's systemd differs from the running one
+  (`/proc/1/exe`), and its `/etc/systemd/system.conf` content differs too
+  (per-release module defaults like `DefaultTimeoutStartSec`,
+  `ManagerEnvironment`). Inside the VM that reexec breaks the driver's
+  virtiofs mounts: ng then restarts the mount units, the remount fails
+  ("no channels available for device shared"), `local-fs.target` fails, its
+  `OnFailure` reaches `emergency.target`, and the teardown kills the driver's
+  backdoor shell mid-`machine.succeed` — the test hangs until the 1h driver
+  timeout (diagnosed 2026-12-12). Pinning `systemd.package` on the old
+  generation fixes only the PID 1 check; the conf check still fires. Smoke
+  mode remains the cross-release switch check; once master and the PR share
+  a release, the transition test covers real unit restarts again.
 - The overlay lower is a snapshot at boot, not a live mirror (COW semantics;
   atime on host files may still be updated by 9p reads).
 - Containers/DBs do not start (suppressed; podman storage is shadowed). The

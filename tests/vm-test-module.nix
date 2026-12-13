@@ -99,6 +99,14 @@ in
   systemd = {
     oomd.enable = lib.mkForce false;
     suppressedSystemUnits = lib.mkForce suppress;
+
+    # The driver's shell runs through the test-instrumentation backdoor.
+    # Cross-release transitions (e.g. 26.05 base -> 26.11 PR) change the
+    # backdoor's unit file, so switch-to-configuration restarts it — killing
+    # the driver's shell connection mid-command and hanging the synchronous
+    # machine.succeed forever (2026-12-12 transition-test hang). Never
+    # restart it; the instrumentation unit itself is not under test.
+    services.backdoor.restartIfChanged = lib.mkForce false;
   };
 
   # Smoke mode has no secrets: disable agenix so activation cannot fail on
