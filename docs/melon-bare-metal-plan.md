@@ -21,6 +21,7 @@ Supersedes `docs/persistence-plan.md` (local ZFS datasets replace NFS-to-pumpkin
 | I7 | ✓ radish = UDM Pro Max hardware (not on pumpkin) — unaffected; **unpoller stays in the flake** | Phase 1.6 |
 | I8 | Rollback retention for the TrueNAS boot drive (suggest ≥ 2 weeks post sign-off) | Phase 3 |
 | I9 | ✓ Keep: Personal datasets (Home/Documents/Pictures/Video/Music/Distribution/ISOs/Shares), ArchiveBox, HA backup; **no deletion at all** — decommissioned-app data stays for future Borg backup | Phase 3 |
+| I10 | ✓ Boot unlock = **`boot.initrd.network.ssh`** (unlock from the workstation over SSH, user's choice 2026-12-20; config added in 1.5) | Phase 2.4 |
 
 ## Recon findings (live on truenas, 2026-12-20)
 
@@ -57,6 +58,10 @@ UPS: mode MASTER, no driver configured (presumably nothing wired).
   within zfs 2.4.4 (raidz_expansion, block_cloning, zstd, … enabled).
 - Melon VM root-fs stragglers: `/mnt/archive-box` (4K, uid-911 leftover) — covered by an
   extra rsync of `/mnt` minus the three mountpoints.
+- `generic/autoUpgrade.nix` exists but is **not imported** (grep-verified 2026-12-20;
+  no `nixos-upgrade` unit on the VM) — melon does **not** self-rebuild daily from the
+  GitHub mirror, so the mirror is not load-bearing and there is no 18:00 revert
+  hazard. Re-check if the file ever gets imported before cutover.
 
 ## Global rules (never violate)
 
@@ -112,14 +117,16 @@ workstation (outside the repo).
   midclt call docker.config
   midclt call pool.query
   ```
-- [ ] **0.6** Fill open inputs I1–I6; build the **share → dataset** map from
+- [x] **0.6** Fill open inputs I1–I6; build the **share → dataset** map from
   `sharing.smb.query[].path` (strip `/mnt/`, longest-prefix match against `zfs list` names).
+  Done: hardware + console access recorded (PowerEdge T430, iDRAC), share→dataset map
+  in the recon findings above.
 
 **Verify**: config.tar contains `freenas-v1.db`; inventory doc holds: pool name/guid/
 layout, hostid, VM id + disk path + size + autostart value, dataset→share map with
 original properties, schedules, UPS mode, system/apps dataset names.
-⛔ **GATE 0**: inventory doc complete and reviewed. **Rollback**: none (read-only).
-0.6 done: hardware + console access recorded (PowerEdge T430, iDRAC).
+⛔ **GATE 0**: inventory doc complete and reviewed — open inputs I5/I8 still pending
+sign-off. **Rollback**: none (read-only).
 
 ## Phase 1 — Flake prep (melon still runs as VM)
 
@@ -127,20 +134,30 @@ original properties, schedules, UPS mode, system/apps dataset names.
 
 Owner: `claude` (edits), `user` (deploy).
 
-- [ ] **1.1** New `generic/server/zfs.nix`:
-  `boot.supportedFilesystems = [ "zfs" ]`, `networking.hostId = "5cdd15a7"` (matches
-  SCALE → import needs no `-f`), `services.zfs.autoScrub.enable = true` with
-  `interval = "weekly"`, `pools = [ "main" ]` (matches TrueNAS), snapshots via
-  `services.zfs.autoSnapshot` with `daily = 7` (matches TrueNAS's 1-week lifetime),
-  `services.smartd` with SHORT daily + LONG first-Sunday (matches the TrueNAS cron jobs).
-  (`services.zfs.trim` is on by default.) Import it where the other
-  `generic/server/*.nix` are imported.
+- [ ] **1.1** New `generic/server/zfs.nix` (imported where the other
+  `generic/server/*.nix` are):
+  - `boot.supportedFilesystems = [ "zfs" ]`, `networking.hostId = "5cdd15a7"` (matches
+    SCALE → import needs no `-f`).
+  - `boot.kernelPackages = lib.mkDefault pkgs.linuxPackages` — **required**:
+    `min.nix:11` sets `linuxPackages_latest` (7.3.7) for all hosts, and zfs 2.4.4 is
+    marked broken above 7.2 — the 1.2 build gate fails without this. (The VM's kernel
+    downgrades at 1.3 — expected.)
+  - `services.smartd` with explicit directives: `DEVICESCAN -a -o on -S on
+    -s (S/../.././00) -s (L/../[1-7]/7/03)` — SHORT daily 00:00, LONG first Sunday
+    03:00, matching the TrueNAS cron jobs (`smartd -q showtests` to confirm parsing).
+  - scrub/snapshots live in **1.5**, not here — `autoScrub pools = [ "main" ]` would
+    run `zpool scrub -w main` on the VM (no such pool → weekly failed unit), and
+    `autoSnapshot` is inert until `com.sun:auto-snapshot=true` is set on the pool
+    (review B4).
+  (`services.zfs.trim` is on by default.)
 - [ ] **1.2** Build gates: `nix flake check` (known pre-existing deadnix/statix failures
   excepted), `nix build .#checks.x86_64-linux.melon-vm-test`, CI build
   (`nixos-rebuild build --flake .#melon`).
 - [ ] **1.3** User: switch the VM to this commit; verify all services healthy
   (Prometheus targets up, no failed units) — proves the 2.4.4 module builds and loads.
-  **Rollback**: revert commit + switch back.
+  Also confirm smartd stays green on virtio disks (it should skip non-ATA devices).
+  Note: the kernel moves from 7.3.7 to the 6.18 line — expected. **Rollback**: revert
+  commit + switch back.
 
 ### 1b — prepare, never deploy to the VM
 
@@ -153,12 +170,37 @@ Owner: `both`.
   **Verify**: `agenix -c` lists the new key; re-activate the VM — `/run/agenix/*` still
   provision (VM decrypts with its own key).
 - [ ] **1.5** Cutover edits on a separate commit/branch (**never switched onto the VM**):
-  remove the 4 CIFS `fileSystems` entries (`arr.nix`, `immich.nix`, `calibre.nix`,
-  `bookorbit.nix` — also fixes the duplicated `/mnt/references`), drop
-  `pumpkin-smb-credentials` + `cifs` from `supportedFilesystems` (keep `media` 990/987),
-  remove copyparty exporter + pumpkin smokeping/iPerf3 probes (unpoller **stays** —
-  radish is the UDM Pro Max, unaffected), add
-  `boot.zfs.extraPools = [ "main" ]` **commented out** (uncomment at 2.11).
+  - remove the **3 live** CIFS `fileSystems` entries (`arr.nix`, `immich.nix`,
+    `bookorbit.nix`) + drop `pumpkin-smb-credentials` and `cifs` from
+    `supportedFilesystems`. **Keep the `media` 990/987 user/group block in `smb.nix`**
+    (daniel's `media` membership + ~15 services depend on it). `calibre.nix` is dead
+    code (not imported — `server/all.nix`); delete the file or leave it, it changes
+    nothing.
+  - remove the copyparty exporter and retire its secret (`copyparty-metrics.age`), and
+    retire `pumpkin-smb-credentials.age` (`secrets/secrets.nix:29-32,49-52`); smokeping:
+    drop the `pumpkin.lc.brotherwolf.ca` host entry only (`visibility.nix:1140`);
+    iperf: drop the pumpkin entry from the `iperf-probe.nix:26` loop (the stale
+    `/run/iperf-probe/iperf3-pumpkin…prom` self-heals at the cutover reboot).
+    unpoller **stays** — radish is the UDM Pro Max, unaffected.
+  - `boot.zfs.extraPools = [ "main" ]` **commented out** (uncomment at 2.11).
+  - `services.zfs.autoScrub = { enable = true; interval = "weekly"; pools = [ "main" ]; }`
+    and `services.zfs.autoSnapshot = { enable = true; daily = 7; }` with the other
+    four frequencies set explicitly (0 = off — the module otherwise creates all five
+    timers with defaults). Inert until the pool exists and 2.8's
+    `com.sun:auto-snapshot=true` (review B4).
+  - **rescue boot entry** (2.7 depends on it — `min.nix:16` sets
+    `systemd-boot.editor = false`, there is no `e`): add a
+    `boot.loader.systemd-boot.extraEntries` entry with
+    `systemd.unit=rescue.target` (exact form at edit time), or simply flip
+    `editor = true` in the cutover commit. Both fine; pick at edit time.
+  - **initrd ssh unlock** (I10): `boot.initrd.network.enable = true;`
+    `boot.initrd.network.ssh = { enable = true; authorizedKeys = [ <daniel@onion key> ]; }`
+    — from the very first boot the LUKS passphrase prompt appears on the
+    workstation's ssh instead of the iDRAC console (NIC driver comes via the new
+    facter.json's `availableKernelModules`).
+  - transmission group-write fix (review H1): in `arr.nix` set
+    `systemd.services.transmission.serviceConfig.UMask = "0002"` — upstream's 0066
+    makes new downloads unreadable by the rest of gid 987.
   **Verify**: `nix flake check` + `nixos-rebuild build` (build only).
 - [ ] **1.6** User: physically install the new OS drive (leave it unassigned in TrueNAS).
 
@@ -174,7 +216,9 @@ iDRAC virtual-media host, and the shell for all of Phase 2's commands.
   config backup (final state). *Rollback: restart the VM — nothing else changed.*
 - [ ] **2.2** Shut down TrueNAS (`poweroff`; do **not** export the pool — `-f`/hostid
   covers import). **Verify** the box is off. *Rollback: power back on — TrueNAS resumes.*
-- [ ] **2.3** Boot the NixOS installer via **iDRAC virtual media** (I4). Identify the new drive **by serial**
+- [ ] **2.3** Boot the NixOS installer via **iDRAC virtual media** (I4). **First check:
+  `ls /sys/firmware/efi` succeeds** — if the T430 boots legacy BIOS, stop and re-plan
+  2.4 (GRUB + BIOS boot partition instead of systemd-boot/ESP). Identify the new drive **by serial**
   (`ls -l /dev/disk/by-id`) and cross-check every other disk against the 0.1 topology.
   Note the NIC MAC (`ip link`) → user adds the router DHCP reservation (MAC →
   `10.8.8.140`) **on radish** (the UDM Pro Max's Network app — not the decommissioned
@@ -195,23 +239,37 @@ iDRAC virtual-media host, and the shell for all of Phase 2's commands.
   ```
   **Verify**: `lsblk` matches the intended layout; pool disks untouched.
   *Rollback: reboot into TrueNAS — nothing else was written.*
-- [ ] **2.5** Prepare the flake — run from the **workstation** (the installer's sshd
-  accepts root with no password, so push rather than pull — no workstation auth to
-  invent): `rsync -a /home/daniel/repos/nixos/ root@10.8.8.140:/tmp/repo/`. Keep
+  Boot unlock (I10 = initrd-ssh): the passphrase set here gets typed into the
+  workstation's ssh prompt at every boot (the initrd sshd, configured in 1.5) — the
+  iDRAC console is only the Phase 2 shell, never the unlock surface.
+- [ ] **2.5** Prepare the flake. Host labels: **[W]** = workstation, **[I]** = installer.
+  **[W]** (the installer's sshd accepts root with no password, so push rather than
+  pull): `rsync -a /home/daniel/repos/nixos/ root@10.8.8.140:/tmp/repo/` — keep
   `.git`: a plain-path flake includes untracked files (the hide-untracked trap is
   `git+file:` paths only), and the history lets melon's git-based deploy flow survive.
-  Generate hardware data: `nixos-generate-config --root /mnt` (edit to the
-  LUKS/ESP layout), then
-  `nix run --option experimental-features 'nix-command flakes'
-  github:NixOS/nixpkgs/3c1b4aef12b6d7161428c0a4caf721a9ebc69277#nixos-facter -- -o
-  facter.json` → copy into `/tmp/repo/hosts/melon/`. Pre-seed the host key (**required**:
-  agenix decrypts at first boot before sshd-keygen runs):
+  **[W]** `scp melon-bare melon-bare.pub root@10.8.8.140:` — the keys exist only on
+  the workstation.
+  **[I]** Replace **two** files in `/tmp/repo/hosts/melon/` — facter.json alone can't
+  fix `configuration.nix`'s import of the old `hardware-configuration.nix`, which
+  pins the qemu-guest profile, the virtio initrd modules, and the old LUKS/ESP
+  by-uuid devices:
+  - `nixos-generate-config --root /mnt` (edit to the LUKS/ESP layout) → write over
+    `hardware-configuration.nix`. **Strip any `swapDevices`** the generator picks up
+    from the TrueNAS data disks' swap partitions — they would fight the 64 GiB
+    swapfile (`configuration.nix:21-26`).
+  - `nix run --option experimental-features 'nix-command flakes'
+    github:NixOS/nixpkgs/3c1b4aef12b6d7161428c0a4caf721a9ebc69277#nixos-facter -- -o
+    facter.json` → copy into `/tmp/repo/hosts/melon/`.
+  **[I]** Pre-seed the host key (**required**: agenix decrypts at first boot before
+  sshd-keygen runs):
   ```bash
   mkdir -p /mnt/etc/ssh && chmod 755 /mnt/etc/ssh
-  install -m 0600 melon-bare     /mnt/etc/ssh/ssh_host_ed25519_key
-  install -m 0644 melon-bare.pub /mnt/etc/ssh/ssh_host_ed25519_key.pub
+  install -m 0600 /root/melon-bare     /mnt/etc/ssh/ssh_host_ed25519_key
+  install -m 0644 /root/melon-bare.pub /mnt/etc/ssh/ssh_host_ed25519_key.pub
   ```
-  **Verify**: facter.json shows real hardware; key perms correct.
+  **Verify**: facter.json shows real hardware; the new hardware-configuration.nix has
+  no `qemu-guest` import and no swap devices; key perms correct. (The replaced
+  hardware-configuration.nix rides in the working tree and gets committed at 3.6.)
   **Mid-cutover config fixes**: git.lc.brotherwolf.ca **is** melon, so it is offline
   from 2.2 until first boot — the normal edit→push→pull loop cannot run mid-cutover.
   If a config fix is needed while melon is down: rsync the workstation working tree
@@ -220,21 +278,29 @@ iDRAC virtual-media host, and the shell for all of Phase 2's commands.
   2.2). After cutover the normal flow resumes unchanged — same IP, forgejo data
   lifted with `/var/lib/forgejo`.
 - [ ] **2.6** Install: `nixos-install --flake /tmp/repo#melon --no-root-passwd`.
-  **Verify**: completes; bootloader on the new ESP. *Rollback: reboot → TrueNAS.*
-- [ ] **2.7** First boot into **rescue** (stops services racing the mounts): at the
-  systemd-boot menu press `e`, append `systemd.unit=rescue.target` (needs console — I4).
-  **Verify**: boot OK; `ip addr` shows `10.8.8.140` (reservation worked). The host
-  key is new — accept the fingerprint once on the workstation for future `ssh melon`.
+  `/tmp` is the installer's tmpfs — it dies at reboot, so park the repo on the new
+  root now: `mkdir -p /mnt/home/daniel && cp -a /tmp/repo /mnt/home/daniel/repos/nixos
+  && chown -R daniel:users /mnt/home/daniel/repos` (2.10 reads it from here, not /tmp).
+  **Verify**: completes; bootloader on the new ESP; repo present on `/mnt`. *Rollback: reboot → TrueNAS.*
+- [ ] **2.7** First boot into **rescue** (stops services racing the mounts). There is
+  no `e` (`editor = false` in min.nix) — use the rescue entry added in 1.5. This and
+  2.8–2.10 are **iDRAC-console sessions as root**: rescue has no network and no sshd,
+  and the fresh system has no authorized_keys yet (activation hasn't run). For the
+  reservation check: `systemctl start NetworkManager`, then `ip addr` → `10.8.8.140`.
+  **Verify**: boot OK; address is `10.8.8.140`.
   *Rollback: power off → boot TrueNAS → start VM by hand.*
 - [ ] **2.8** Import the pool + baseline snapshots (all in rescue):
   ```bash
   zpool import                       # succeeds without -f if hostId matches SCALE's
   zpool import -f -N main          # -f fallback; -N = import without mounting
   zpool status                       # ONLINE, no errors
-  zpool scrub main                 # integrity check before any change
   zfs snapshot -r main@migration-pre
+  zfs set com.sun:auto-snapshot=true main   # inheritable; NixOS autoSnapshot needs it
+  zpool scrub main                 # integrity check — budget 8–24 h on ~36 TiB raidz1
   ```
-  **Verify**: scrub completes clean (`zpool status` after).
+  **Verify**: scrub completes clean (`zpool status` after); `com.sun:auto-snapshot`
+  inherited `true` on `main`. The snapshot was taken first, so 2.9/2.10 may proceed
+  while the scrub runs in the background — but GATE 2 requires it clean.
 - [ ] **2.9** Remap datasets (**no renames during cutover** — keeps rollback simple).
   ACL change — **test on a clone first**:
   ```bash
@@ -253,46 +319,68 @@ iDRAC virtual-media host, and the shell for all of Phase 2's commands.
   zfs set acltype=posix aclmode=discard aclinherit=discard main/Storage/Apps/Arr
   zfs set mountpoint=/mnt/media main/Storage/Apps/Arr
   mkdir -p /mnt/media && zfs mount main/Storage/Apps/Arr
+  ls -la /mnt/media/media                     # pre-check: a dotfile breaks the rmdir
   mv /mnt/media/media/* /mnt/media/ && rmdir /mnt/media/media
   mkdir /mnt/media/.truenas-app
-  mv /mnt/media/{configs,logs,server,temp} /mnt/media/.truenas-app/ 2>/dev/null || true
+  for d in configs logs server temp; do [ -d "/mnt/media/$d" ] && mv "/mnt/media/$d" /mnt/media/.truenas-app/; done
   #   (nothing deleted — TrueNAS app data preserved for the future Borg backup)
   # References — same pattern:
   zfs set acltype=posix aclmode=discard aclinherit=discard main/Storage/Apps/Calibre
   zfs set mountpoint=/mnt/references main/Storage/Apps/Calibre
   mkdir -p /mnt/references && zfs mount main/Storage/Apps/Calibre
+  ls -la /mnt/references/ReferencesV2         # pre-check for dotfiles
   mv /mnt/references/ReferencesV2/* /mnt/references/ && rmdir /mnt/references/ReferencesV2
   mkdir /mnt/references/.truenas-app
-  mv /mnt/references/{.stfolder,accumulated_most_frequent_nouns.csv,enf_export_bad_words.txt} \
-     /mnt/references/.truenas-app/ 2>/dev/null || true
+  for f in .stfolder accumulated_most_frequent_nouns.csv enf_export_bad_words.txt; do
+    [ -e "/mnt/references/$f" ] && mv "/mnt/references/$f" /mnt/references/.truenas-app/; done
   #   (nothing deleted — preserved for the future Borg backup)
-  # ownership (uids verified live: media 990, immich 979, gid 987):
+  # ⚠ .stfolder is syncthing folder identity — checked 2026-12-20: nothing outside
+  #   the repo syncs ReferencesV2 (leftover marker), safe to move.
+  # ownership (uids verified live: media 990, immich 979, gid 987). The VM's
+  # /var/lib/nixos/uid-map comes over at 2.10 — that is what makes 979/990 exist
+  # here, so the chown is safe. setgid makes *new* files/dirs inherit group 987
+  # (H1: the CIFS uid-force is gone, real umasks apply; transmission's UMask fix is
+  # in 1.5):
   chown -R 990:987 /mnt/media /mnt/references
   chmod -R u+rwX,g+rwX,o-rwx /mnt/media /mnt/references
   chown -R 979:987 /mnt/immich
   chmod -R u+rwX,g+rwX,o-rwx /mnt/immich
+  find /mnt/media /mnt/references /mnt/immich -type d -exec chmod g+s {} +
+  #   (immich's tmpfiles `e` rule resets /mnt/immich to 0700 on every switch —
+  #   accepted: immich is its sole consumer)
   ```
-  **Verify**: `df -h` shows the three mountpoints; spot-read each consumer's dirs as the
-  service uid (transmission `70`, immich `979`, media `990`).
-- [ ] **2.10** Lift the VM state (zvol confirmed in recon):
+  **Verify**: `df -h` shows the three mountpoints; spot-read each consumer's dirs:
+  `setpriv --reuid=979 --regid=987 --clear-groups ls /mnt/immich`, and the same for
+  990/987 on media/references and 70/987 on downloads (`sudo -u` takes a name, and
+  the dynamic uids don't exist on this system yet).
+- [ ] **2.10** Lift the VM state (zvol confirmed in recon). **The zvol is partitioned**
+  — the LUKS header is on partition 2, not offset 0:
   ```bash
-  cryptsetup luksOpen /dev/zvol/main/Storage/VMs/Melon-d6vpjk melon-old  # passphrase (I5)
+  cryptsetup luksOpen /dev/zvol/main/Storage/VMs/Melon-d6vpjk-part2 melon-old  # passphrase (I5)
+  #   (or /dev/disk/by-uuid/1021daf9-b360-4497-a85d-c2b893abe079 — self-identifying)
   mount -o ro /dev/mapper/melon-old /mnt/melon-old
-  rsync -aHAX --numeric-ids /mnt/melon-old/var/  /var/
+  rsync -aHAX --numeric-ids --exclude=/var/lib/swapfile /mnt/melon-old/var/  /var/
   rsync -aHAX --numeric-ids /mnt/melon-old/home/ /home/
   rsync -aHAX --numeric-ids /mnt/melon-old/root/ /root/
   rsync -aHAX --numeric-ids --exclude=/media --exclude=/immich --exclude=/references \
         /mnt/melon-old/mnt/ /mnt/          # catches /mnt/archive-box and stragglers
-  # exclude: /etc/ssh (keep the new host key), /nix, /boot, /dev, /proc, /sys, /run
-  # /var/lib/swapfile is recreated by the config — skip it
   ```
-  Copy the repo for future switches: `/tmp/repo → /home/daniel/repos/nixos` (carries
-  `.git`, so the `git pull` + switch deploy flow works unchanged).
+  The `/var` lift is the big one (Prometheus TSDB up to ~5 TB retention, Loki,
+  influxdb) — hence the swapfile exclude (64 GiB, recreated by the config; the old
+  comment said "skip it" but the command didn't). Only var/home/root/mnt are ever
+  sources — /nix, /boot, /dev, /proc, /sys, /run are untouched by design, and
+  `/var/lib/nixos/uid-map` **must** come over: it pins the dynamic uids 979/990 that
+  2.9's chown used. Budget hours for /var; the whole cutover realistically spans
+  1–2 days including the 2.8 scrub.
+  Repo: already parked at `/home/daniel/repos/nixos` by 2.6 (carries `.git`, so the
+  `git pull` + switch deploy flow works unchanged) — verify it's there.
   **Verify**: `du -s` source vs target roughly matches; `/var/lib/forgejo` present;
-  `sudo -u <service-uid> ls /mnt/…` reads data.
+  `setpriv --reuid=990 --regid=987 --clear-groups ls /mnt/media` reads data.
 - [ ] **2.11** Enable auto-import + clean reboot: uncomment
   `boot.zfs.extraPools = [ "main" ]` in `~/repos/nixos`, then
   `nixos-rebuild switch --flake ~/repos/nixos#melon` and `reboot` (normal boot).
+  From here the workstation shell returns: `ssh melon` works (daniel's keys are now
+  in place — activation ran at switch) — accept the new host fingerprint once.
   **Verify**: `zpool list` shows the pool imported by `zfs-import-main.service`;
   datasets mounted; `systemctl --failed` empty.
   ⛔ **GATE 2**: user confirms the box is stable before decommissioning begins.
@@ -301,7 +389,18 @@ iDRAC virtual-media host, and the shell for all of Phase 2's commands.
   - Prometheus: all melon targets up; Loki receives from onion's Alloy; Grafana renders
   - traefik: forgejo, searx, immich, arr UIs answer on internal names
   - transmission lists torrents from `/mnt/media/downloads`; navidrome scans
-  - calibre-server + bookorbit read `/mnt/references`; forgejo clone/push works
+  - bookorbit reads `/mnt/references` (calibre-server is **not** running — its module
+    is dead code, `enable = false` in the closure); forgejo clone/push works
+  - **write-path test** (H1 gate — read-only checks can't catch this): add a small
+    torrent, confirm the new file is readable by gid 987 (`stat -c '%a %g'`) and
+    navidrome/jellyfin sees it
+  - node/process exporters up — note `firewallFilter -i enp8s0` (`prometheus.nix`) is
+    onion's NIC and never matched melon (lo-only reachability, fine for melon's own
+    prometheus); clean up to the real NIC name in Phase 3
+  - zfs timers present: `systemctl list-timers | grep -i zfs` shows scrub plus only
+    the snapshot frequencies enabled in 1.5
+  - initrd ssh unlock proven: the 2.11 reboot was unlocked from the workstation ssh
+    prompt (I10 test)
   - `nixos-rebuild dry-build` OK; CI passes on melon again; unpoller still polls radish
     (UDM Pro Max) — unchanged
   ⛔ **GATE 2.12**: full checklist green + retention period elapsed (I8).
@@ -326,11 +425,25 @@ Owner: `both`.
 - [ ] **3.5** Repurpose/remove the TrueNAS boot drive (user's call; closes the rollback
   window).
 - [ ] **3.6** Docs: update `docs/debug.md` topology (drop the pumpkin row only — radish
-  stays, it's the UDM Pro Max), mark
-  `docs/persistence-plan.md` superseded, mark this plan done. Commit.
+  stays, it's the UDM Pro Max) plus the pumpkin mentions in `CLAUDE.md:17`,
+  `docs/debug.md:11`, `docs/debug/transmission.md:12-13`, `docs/debug/known-noise.md:16`,
+  `docs/debug/planned-fixes.md:10`, `docs/debug/lidarr.md:9`,
+  `docs/debug/worked-example.md:9`, and the stale comments `arr.nix:256,268`.
+  (`docs/persistence-plan.md` does not exist on this branch — nothing to mark.) Mark
+  this plan done; commit (including the replaced
+  `hosts/melon/hardware-configuration.nix` + facter.json from 2.5).
 - [ ] **3.7** Retire uptime-kuma monitors targeting decommissioned pumpkin services
   (copyparty, smokeping/iPerf3, SMB checks) — the monitor list lives in uptime-kuma's
   state DB, not the flake, so it survives the lift and would alert forever otherwise.
+- [ ] **3.8** After the retention period (3.2) elapses: `zfs set canmount=off` the
+  decommissioned TrueNAS datasets (`main/.system`, `main/ix-applications`,
+  `main/ix-apps`, `main/.ix-virt`, stopped-VM/app datasets) — they stay on disk (no
+  deletion) but stop mounting at every boot. The rollback runbook carries the reverse
+  step.
+- [ ] **3.9** Repo hygiene: dispose of the dead modules — `generic/server/calibre.nix`
+  and `generic/autoUpgrade.nix` (the latter sets a daily self-rebuild from the GitHub
+  mirror but is **not imported** — either wire it up deliberately or delete the file;
+  an operator reading it assumes auto-updates run).
 
 ## Rollback runbook (any point before 3.2)
 
@@ -339,7 +452,9 @@ Owner: `both`.
 3. If SMB shares fail (we changed mountpoints/shuffled dirs): from the TrueNAS shell:
    ```bash
    zfs inherit mountpoint main/Storage/Apps/Arr main/Storage/Apps/Calibre main/Storage/Apps/Immich/data
-   zfs mount -a
+   zfs unmount main/Storage/Apps/Arr main/Storage/Apps/Calibre main/Storage/Apps/Immich/data
+   zfs mount -a    # inherit only changes the property — unmount first or mount -a skips them
+   # if 3.8 already ran: zfs inherit canmount main/.system main/ix-applications main/ix-apps main/.ix-virt
    # reverse the in-dataset shuffles (all instant renames):
    mkdir -p /mnt/main/Storage/Apps/Arr/media
    mv /mnt/main/Storage/Apps/Arr/{books,clamav,downloads,movies,music,music_clean,old_music,tv} \
@@ -364,7 +479,10 @@ Owner: `both`.
 | SCALE 25.10.7 = TrueNAS-fork OpenZFS **2.3.9**; pinned nixpkgs zfs **2.4.4** (superset) | import rw is safe; never `zpool upgrade` |
 | SCALE clean shutdown does **not** export pools | `-f` import or matching `networking.hostId` |
 | SMB datasets: `aclmode=restricted` → chmod/chown **EPERM** on ZFS ACLs | `aclmode=discard` before ownership pass; clone-test gate |
-| zfs 2.4.4 supports kernels ≤ 7.2; default 6.18.66 is the tested pairing | don't use `linuxPackages_latest` |
+| zfs 2.4.4 supports kernels ≤ 7.2; default 6.18.66 is the tested pairing; `min.nix:11` sets `linuxPackages_latest` (7.3.7) for **all** hosts | zfs.nix overrides `boot.kernelPackages` to the default line |
+| `min.nix:16` sets `systemd-boot.editor = false` — no `e` at boot; rescue has no network/sshd; activation hasn't run at first boot | 1.5 adds a rescue entry; 2.7–2.10 are iDRAC-console sessions; ssh returns at 2.11 |
+| The VM's virtio disk is GPT-partitioned (ESP + LUKS) | 2.10 opens `…-part2` (or the LUKS by-uuid), not the raw zvol |
+| `services.zfs.autoSnapshot` snapshots nothing without `com.sun:auto-snapshot=true`; enabling it creates all five timers | `zfs set` at 2.8; explicit frequency counts in 1.5; timer check at 2.12 |
 | NixOS 26.05 boot import: only `fileSystems` (fsType=zfs) + `boot.zfs.extraPools` (upstream cache/scan units deleted) | stage `extraPools` until 2.11 |
 | `boot.zfs.enabled` is a derived flag; module asserts `networking.hostId` | enable via `boot.supportedFilesystems = [ "zfs" ]` + set hostId |
 | `nixos-install --flake` runs no activation; agenix decrypts at first boot before sshd-keygen | pre-seed the host key at `/mnt/etc/ssh/` |
