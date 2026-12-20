@@ -231,6 +231,7 @@ in
         "/home/*/.config/Code/WebStorage"
         "/home/*/.config/Code/GPUCache"
         "/home/*/.config/discord/Cache"
+        "/home/*/mnt"
         "/home/*/go/pkg"
       ];
       exclude_caches = true;
