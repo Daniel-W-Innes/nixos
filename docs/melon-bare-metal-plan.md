@@ -165,7 +165,9 @@ Owner: `both`.
 ## Phase 2 — Cutover (one-shot; master rollback = boot the TrueNAS drive)
 
 Owner: `user` executes, `claude` assists. Preconditions: GATE 0 passed, Phase 1 done,
-reservation-ready router, VM root LUKS passphrase at hand (I5).
+reservation-ready router, VM root LUKS passphrase at hand (I5). The **workstation
+(onion) stays up and reachable for the duration** — it is the repo source (2.5), the
+iDRAC virtual-media host, and the shell for all of Phase 2's commands.
 
 - [ ] **2.1** Stop the VM + disable autostart: `midclt call vm.update <id> '{"autostart":
   false}'` (record the old value), stop it, confirm `status: STOPPED`. Re-run the 0.2
@@ -175,7 +177,9 @@ reservation-ready router, VM root LUKS passphrase at hand (I5).
 - [ ] **2.3** Boot the NixOS installer via **iDRAC virtual media** (I4). Identify the new drive **by serial**
   (`ls -l /dev/disk/by-id`) and cross-check every other disk against the 0.1 topology.
   Note the NIC MAC (`ip link`) → user adds the router DHCP reservation (MAC →
-  `10.8.8.140`). **Verify**: pool disks + new drive unambiguous; reservation live.
+  `10.8.8.140`) **on radish** (the UDM Pro Max's Network app — not the decommissioned
+  TrueNAS controller; router lease-DNS `melon` then tracks the new MAC automatically).
+  **Verify**: pool disks + new drive unambiguous; reservation live.
 - [ ] **2.4** Partition + LUKS the new drive (GPT, ESP 1 GiB, LUKS-ext4 root):
   ```bash
   parted -s /dev/disk/by-id/<newdrive> mklabel gpt
@@ -191,9 +195,12 @@ reservation-ready router, VM root LUKS passphrase at hand (I5).
   ```
   **Verify**: `lsblk` matches the intended layout; pool disks untouched.
   *Rollback: reboot into TrueNAS — nothing else was written.*
-- [ ] **2.5** Prepare the flake (git-path flakes hide untracked files, so copy
-  **without `.git`**): `rsync -a --exclude=.git <workstation>:/home/daniel/repos/nixos/
-  /tmp/repo/`. Generate hardware data: `nixos-generate-config --root /mnt` (edit to the
+- [ ] **2.5** Prepare the flake — run from the **workstation** (the installer's sshd
+  accepts root with no password, so push rather than pull — no workstation auth to
+  invent): `rsync -a /home/daniel/repos/nixos/ root@10.8.8.140:/tmp/repo/`. Keep
+  `.git`: a plain-path flake includes untracked files (the hide-untracked trap is
+  `git+file:` paths only), and the history lets melon's git-based deploy flow survive.
+  Generate hardware data: `nixos-generate-config --root /mnt` (edit to the
   LUKS/ESP layout), then
   `nix run --option experimental-features 'nix-command flakes'
   github:NixOS/nixpkgs/3c1b4aef12b6d7161428c0a4caf721a9ebc69277#nixos-facter -- -o
@@ -216,7 +223,8 @@ reservation-ready router, VM root LUKS passphrase at hand (I5).
   **Verify**: completes; bootloader on the new ESP. *Rollback: reboot → TrueNAS.*
 - [ ] **2.7** First boot into **rescue** (stops services racing the mounts): at the
   systemd-boot menu press `e`, append `systemd.unit=rescue.target` (needs console — I4).
-  **Verify**: boot OK; `ip addr` shows `10.8.8.140` (reservation worked).
+  **Verify**: boot OK; `ip addr` shows `10.8.8.140` (reservation worked). The host
+  key is new — accept the fingerprint once on the workstation for future `ssh melon`.
   *Rollback: power off → boot TrueNAS → start VM by hand.*
 - [ ] **2.8** Import the pool + baseline snapshots (all in rescue):
   ```bash
@@ -278,7 +286,8 @@ reservation-ready router, VM root LUKS passphrase at hand (I5).
   # exclude: /etc/ssh (keep the new host key), /nix, /boot, /dev, /proc, /sys, /run
   # /var/lib/swapfile is recreated by the config — skip it
   ```
-  Copy the repo for future switches: `/tmp/repo → /home/daniel/repos/nixos`.
+  Copy the repo for future switches: `/tmp/repo → /home/daniel/repos/nixos` (carries
+  `.git`, so the `git pull` + switch deploy flow works unchanged).
   **Verify**: `du -s` source vs target roughly matches; `/var/lib/forgejo` present;
   `sudo -u <service-uid> ls /mnt/…` reads data.
 - [ ] **2.11** Enable auto-import + clean reboot: uncomment
@@ -319,6 +328,9 @@ Owner: `both`.
 - [ ] **3.6** Docs: update `docs/debug.md` topology (drop the pumpkin row only — radish
   stays, it's the UDM Pro Max), mark
   `docs/persistence-plan.md` superseded, mark this plan done. Commit.
+- [ ] **3.7** Retire uptime-kuma monitors targeting decommissioned pumpkin services
+  (copyparty, smokeping/iPerf3, SMB checks) — the monitor list lives in uptime-kuma's
+  state DB, not the flake, so it survives the lift and would alert forever otherwise.
 
 ## Rollback runbook (any point before 3.2)
 
@@ -356,7 +368,7 @@ Owner: `both`.
 | NixOS 26.05 boot import: only `fileSystems` (fsType=zfs) + `boot.zfs.extraPools` (upstream cache/scan units deleted) | stage `extraPools` until 2.11 |
 | `boot.zfs.enabled` is a derived flag; module asserts `networking.hostId` | enable via `boot.supportedFilesystems = [ "zfs" ]` + set hostId |
 | `nixos-install --flake` runs no activation; agenix decrypts at first boot before sshd-keygen | pre-seed the host key at `/mnt/etc/ssh/` |
-| `nixos-facter` is not on the installer ISO; flake paths ignore untracked files | `nix run` from pinned nixpkgs; repo copy without `.git` |
+| `nixos-facter` is not on the installer ISO; `git+file:` flake paths hide untracked files (plain paths don't) | `nix run` from pinned nixpkgs; use a plain-path flake and copy the repo **with** `.git` |
 | VM disk is a zvol **or** a raw file (`vm.device.query` is ground truth) | 2.10 covers both |
 
 ## References
