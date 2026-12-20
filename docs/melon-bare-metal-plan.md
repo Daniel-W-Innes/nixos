@@ -18,7 +18,7 @@ Supersedes `docs/persistence-plan.md` (local ZFS datasets replace NFS-to-pumpkin
 | I4 | ✓ iDRAC (IPMI 2.0, KCS) — remote console + virtual media for the installer | Phase 2.3 |
 | I5 | Melon VM root **LUKS passphrase** | Phase 2.10 |
 | I6 | UPS attached to the box? which TrueNAS snapshot/scrub schedules to keep? | Phase 0 |
-| I7 | Confirm unpoller leaves the flake when radish is decommissioned | Phase 1.6 |
+| I7 | ✓ radish = UDM Pro Max hardware (not on pumpkin) — unaffected; **unpoller stays in the flake** | Phase 1.6 |
 | I8 | Rollback retention for the TrueNAS boot drive (suggest ≥ 2 weeks post sign-off) | Phase 3 |
 | I9 | ✓ Keep: Personal datasets (Home/Documents/Pictures/Video/Music/Distribution/ISOs/Shares), ArchiveBox, HA backup; **no deletion at all** — decommissioned-app data stays for future Borg backup | Phase 3 |
 
@@ -39,8 +39,9 @@ UPS: mode MASTER, no driver configured (presumably nothing wired).
   (500G; 1.25T used incl. daily snapshots), NIC on `br1` (MAC 00:a0:98:7a:f0:7a).
 - Also present: stopped NIXOS VM (`NIXOS-httcdg` 256G zvol — old melon), stopped HAOS VM
   + HomeAssistant app datasets.
-- TrueNAS apps: **tdarr + tdarr-node RUNNING**; ~30 stopped (unifi-controller = radish,
-  copyparty, grafana, prometheus, immich, syncthing, …). Stores: `main/ix-applications`
+- TrueNAS apps: **tdarr + tdarr-node RUNNING**; ~30 stopped (incl. a unifi-controller app
+  — a separate, decommissioned controller. **radish is the UDM Pro Max hardware**, not on
+  pumpkin, unaffected — unpoller stays in the flake). Stores: `main/ix-applications`
   (old k3s), `main/ix-apps` (docker), `main/.ix-virt` (incus), `main/.system`.
 - Share → ZFS source map (⚠ two are subdirectories, not datasets):
 
@@ -155,7 +156,8 @@ Owner: `both`.
   remove the 4 CIFS `fileSystems` entries (`arr.nix`, `immich.nix`, `calibre.nix`,
   `bookorbit.nix` — also fixes the duplicated `/mnt/references`), drop
   `pumpkin-smb-credentials` + `cifs` from `supportedFilesystems` (keep `media` 990/987),
-  remove unpoller + copyparty exporter + pumpkin smokeping/iPerf3 probes, add
+  remove copyparty exporter + pumpkin smokeping/iPerf3 probes (unpoller **stays** —
+  radish is the UDM Pro Max, unaffected), add
   `boot.zfs.extraPools = [ "main" ]` **commented out** (uncomment at 2.11).
   **Verify**: `nix flake check` + `nixos-rebuild build` (build only).
 - [ ] **1.6** User: physically install the new OS drive (leave it unassigned in TrueNAS).
@@ -284,7 +286,8 @@ reservation-ready router, VM root LUKS passphrase at hand (I5).
   - traefik: forgejo, searx, immich, arr UIs answer on internal names
   - transmission lists torrents from `/mnt/media/downloads`; navidrome scans
   - calibre-server + bookorbit read `/mnt/references`; forgejo clone/push works
-  - `nixos-rebuild dry-build` OK; CI passes on melon again; unpoller gone (I7)
+  - `nixos-rebuild dry-build` OK; CI passes on melon again; unpoller still polls radish
+    (UDM Pro Max) — unchanged
   ⛔ **GATE 2.12**: full checklist green + retention period elapsed (I8).
 
 ## Phase 3 — Decommission & handoff (after GATE 2.12)
@@ -306,7 +309,8 @@ Owner: `both`.
 - [ ] **3.4** Verify `zpool get failmode main` is `wait` (already set — no change needed).
 - [ ] **3.5** Repurpose/remove the TrueNAS boot drive (user's call; closes the rollback
   window).
-- [ ] **3.6** Docs: update `docs/debug.md` topology (drop pumpkin/radish rows), mark
+- [ ] **3.6** Docs: update `docs/debug.md` topology (drop the pumpkin row only — radish
+  stays, it's the UDM Pro Max), mark
   `docs/persistence-plan.md` superseded, mark this plan done. Commit.
 
 ## Rollback runbook (any point before 3.2)
