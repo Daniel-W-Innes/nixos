@@ -13,13 +13,49 @@ Supersedes `docs/persistence-plan.md` (local ZFS datasets replace NFS-to-pumpkin
 | # | Input | Needed at |
 |---|---|---|
 | I1 | Pool layout: drive count, vdev/raidz level, pool name | Phase 0 |
-| I2 | Machine hardware: model, RAM, free SATA/NVMe ports | Phase 0 |
+| I2 | ✓ Dell PowerEdge T430 (SN 1X3PT52); 5/8 3.5" bays used → 3 free for the new drive | Phase 0 |
 | I3 | New OS drive: size/interface; TrueNAS boot drive type | Phase 1.7 |
-| I4 | Console access for installer: IPMI or USB + monitor | Phase 2.3 |
+| I4 | ✓ iDRAC (IPMI 2.0, KCS) — remote console + virtual media for the installer | Phase 2.3 |
 | I5 | Melon VM root **LUKS passphrase** | Phase 2.10 |
 | I6 | UPS attached to the box? which TrueNAS snapshot/scrub schedules to keep? | Phase 0 |
 | I7 | Confirm unpoller leaves the flake when radish is decommissioned | Phase 1.6 |
 | I8 | Rollback retention for the TrueNAS boot drive (suggest ≥ 2 weeks post sign-off) | Phase 3 |
+| I9 | ✓ Keep: Personal datasets (Home/Documents/Pictures/Video/Music/Distribution/ISOs/Shares), ArchiveBox, HA backup; **no deletion at all** — decommissioned-app data stays for future Borg backup | Phase 3 |
+
+## Recon findings (live on truenas, 2026-12-20)
+
+Resolved: I1 ✓ — pool **`main`**: raidz1, 4× Seagate ST18000NM000J 16.4T, 78% used.
+I6 ✓ — snapshot task: pool-wide daily (`auto-%Y-%m-%d_%H-%M`), 1-week lifetime; scrub:
+Sundays 00:00 (threshold 35); SMART via cron: SHORT daily 00:00, LONG first Sunday 03:00;
+UPS: mode MASTER, no driver configured (presumably nothing wired).
+
+- SCALE hostid **`5cdd15a7`** → `networking.hostId = "5cdd15a7"` (no `-f` needed on import).
+- Hardware: **Dell PowerEdge T430** (SN 1X3PT52), **iDRAC / IPMI 2.0 (KCS)** → remote
+  console + virtual media + remote power for the cutover; 5/8 3.5" bays used → 3 free for
+  the new OS drive; 2× onboard NICs (01:00.0/01:00.1).
+- TrueNAS boot drive: 1TB WDC WD1003FZEX (`boot-pool` on sdb). New OS drive = an
+  additional disk.
+- Melon VM: id 7, **autostart=true**, DISK = zvol **`main/Storage/VMs/Melon-d6vpjk`**
+  (500G; 1.25T used incl. daily snapshots), NIC on `br1` (MAC 00:a0:98:7a:f0:7a).
+- Also present: stopped NIXOS VM (`NIXOS-httcdg` 256G zvol — old melon), stopped HAOS VM
+  + HomeAssistant app datasets.
+- TrueNAS apps: **tdarr + tdarr-node RUNNING**; ~30 stopped (unifi-controller = radish,
+  copyparty, grafana, prometheus, immich, syncthing, …). Stores: `main/ix-applications`
+  (old k3s), `main/ix-apps` (docker), `main/.ix-virt` (incus), `main/.system`.
+- Share → ZFS source map (⚠ two are subdirectories, not datasets):
+
+  | Mountpoint | ZFS source | Remap |
+  |---|---|---|
+  | `/mnt/media` | `main/Storage/Apps/Arr` → `media/` subdir | mountpoint + in-dataset mv |
+  | `/mnt/immich` | `main/Storage/Apps/Immich/data` (dataset) | `zfs set mountpoint` |
+  | `/mnt/references` | `main/Storage/Apps/Calibre` → `ReferencesV2/` subdir | mountpoint + in-dataset mv |
+  | — | `Jellyfin_configs` share | melon never mounts it; ignore |
+
+  All four mountpoints are `source=default` → rollback = `zfs inherit mountpoint`.
+- `failmode=wait` already set (plan step 3.4 becomes verify-only). All `feature@` flags
+  within zfs 2.4.4 (raidz_expansion, block_cloning, zstd, … enabled).
+- Melon VM root-fs stragglers: `/mnt/archive-box` (4K, uid-911 leftover) — covered by an
+  extra rsync of `/mnt` minus the three mountpoints.
 
 ## Global rules (never violate)
 
@@ -28,8 +64,9 @@ Supersedes `docs/persistence-plan.md` (local ZFS datasets replace NFS-to-pumpkin
   against the Phase 0 topology record before any `parted`/`cryptsetup`/`mkfs`.
 - **Never switch the melon VM to the cutover config** (CIFS entries removed) — only the
   Phase-1a commit is ever deployed to the VM.
-- **Never destroy the VM zvol before Phase 3 sign-off** — it is what the TrueNAS
-  rollback boots.
+- **Never delete TrueNAS data in this project** — decommissioning stops software, it does
+  not remove data (the future Borg-backup transition is out of scope). In particular the
+  VM zvol stays: it is what the TrueNAS rollback boots.
 
 ---
 
@@ -38,20 +75,20 @@ Supersedes `docs/persistence-plan.md` (local ZFS datasets replace NFS-to-pumpkin
 Owner: `both`. Run over SSH on TrueNAS; save **all** output to a scratch dir on the
 workstation (outside the repo).
 
-- [ ] **0.1** Record identity + pool topology
+- [x] **0.1** Record identity + pool topology
   ```bash
   hostid                                   # → reuse as NixOS networking.hostId
   zpool list -v && zpool status
-  zfs list -r -o name,mountpoint,canmount,acltype,aclmode,aclinherit,xattr,casesensitivity <pool>
-  zfs get -r mountpoint <pool>             # record inherited vs local (rollback needs this)
-  zpool get all <pool> | grep -E 'feature@|failmode|autoexpand|multihost'
+  zfs list -r -o name,mountpoint,canmount,acltype,aclmode,aclinherit,xattr,casesensitivity main
+  zfs get -r mountpoint main             # record inherited vs local (rollback needs this)
+  zpool get all main | grep -E 'feature@|failmode|autoexpand|multihost'
   ```
-- [ ] **0.2** Config backup (downloadable job → returns `[job_id, url]`)
+- [x] **0.2** Config backup (downloadable job → returns `[job_id, url]`)
   ```bash
   midclt call core.download config.save '[{"secretseed": true}]' config.tar
   curl -fsS -o config.tar '<url>'
   ```
-- [ ] **0.3** Enumerate shares, users, schedules, cron (SMART tests live in cron in 25.10), UPS
+- [x] **0.3** Enumerate shares, users, schedules, cron (SMART tests live in cron in 25.10), UPS
   ```bash
   midclt call sharing.smb.query
   midclt call user.query
@@ -60,15 +97,15 @@ workstation (outside the repo).
   midclt call cronjob.query
   midclt call ups.config
   ```
-- [ ] **0.4** Locate the melon VM's disk + autostart (zvol **or** raw file — do not assume)
+- [x] **0.4** Locate the melon VM's disk + autostart (zvol **or** raw file — do not assume)
   ```bash
   midclt call vm.query
   midclt call vm.device.query              # DISK device → attributes.path
-  zfs list -t volume -r <pool>
+  zfs list -t volume -r main
   midclt call virt.instance.query          # legacy incus instances, if any
   midclt call virt.volume.query
   ```
-- [ ] **0.5** Record system-dataset + apps locations (Phase 3 cleanup targets)
+- [x] **0.5** Record system-dataset + apps locations (Phase 3 cleanup targets)
   ```bash
   midclt call systemdataset.config
   midclt call docker.config
@@ -81,6 +118,7 @@ workstation (outside the repo).
 layout, hostid, VM id + disk path + size + autostart value, dataset→share map with
 original properties, schedules, UPS mode, system/apps dataset names.
 ⛔ **GATE 0**: inventory doc complete and reviewed. **Rollback**: none (read-only).
+0.6 done: hardware + console access recorded (PowerEdge T430, iDRAC).
 
 ## Phase 1 — Flake prep (melon still runs as VM)
 
@@ -89,10 +127,12 @@ original properties, schedules, UPS mode, system/apps dataset names.
 Owner: `claude` (edits), `user` (deploy).
 
 - [ ] **1.1** New `generic/server/zfs.nix`:
-  `boot.supportedFilesystems = [ "zfs" ]`, `networking.hostId = "<SCALE hostid from 0.1>"`
-  (skips `-f` on import), `services.zfs.autoScrub.enable = true` (+ `pools`),
-  snapshotting via `services.zfs.autoSnapshot` or `services.sanoid` per the recon'd
-  schedules (`services.zfs.trim` is on by default). Import it where the other
+  `boot.supportedFilesystems = [ "zfs" ]`, `networking.hostId = "5cdd15a7"` (matches
+  SCALE → import needs no `-f`), `services.zfs.autoScrub.enable = true` with
+  `interval = "weekly"`, `pools = [ "main" ]` (matches TrueNAS), snapshots via
+  `services.zfs.autoSnapshot` with `daily = 7` (matches TrueNAS's 1-week lifetime),
+  `services.smartd` with SHORT daily + LONG first-Sunday (matches the TrueNAS cron jobs).
+  (`services.zfs.trim` is on by default.) Import it where the other
   `generic/server/*.nix` are imported.
 - [ ] **1.2** Build gates: `nix flake check` (known pre-existing deadnix/statix failures
   excepted), `nix build .#checks.x86_64-linux.melon-vm-test`, CI build
@@ -116,7 +156,7 @@ Owner: `both`.
   `bookorbit.nix` — also fixes the duplicated `/mnt/references`), drop
   `pumpkin-smb-credentials` + `cifs` from `supportedFilesystems` (keep `media` 990/987),
   remove unpoller + copyparty exporter + pumpkin smokeping/iPerf3 probes, add
-  `boot.zfs.extraPools = [ "<pool>" ]` **commented out** (uncomment at 2.11).
+  `boot.zfs.extraPools = [ "main" ]` **commented out** (uncomment at 2.11).
   **Verify**: `nix flake check` + `nixos-rebuild build` (build only).
 - [ ] **1.6** User: physically install the new OS drive (leave it unassigned in TrueNAS).
 
@@ -130,7 +170,7 @@ reservation-ready router, VM root LUKS passphrase at hand (I5).
   config backup (final state). *Rollback: restart the VM — nothing else changed.*
 - [ ] **2.2** Shut down TrueNAS (`poweroff`; do **not** export the pool — `-f`/hostid
   covers import). **Verify** the box is off. *Rollback: power back on — TrueNAS resumes.*
-- [ ] **2.3** Boot the NixOS installer (USB/IPMI). Identify the new drive **by serial**
+- [ ] **2.3** Boot the NixOS installer via **iDRAC virtual media** (I4). Identify the new drive **by serial**
   (`ls -l /dev/disk/by-id`) and cross-check every other disk against the 0.1 topology.
   Note the NIC MAC (`ip link`) → user adds the router DHCP reservation (MAC →
   `10.8.8.140`). **Verify**: pool disks + new drive unambiguous; reservation live.
@@ -172,48 +212,70 @@ reservation-ready router, VM root LUKS passphrase at hand (I5).
 - [ ] **2.8** Import the pool + baseline snapshots (all in rescue):
   ```bash
   zpool import                       # succeeds without -f if hostId matches SCALE's
-  zpool import -f -N <pool>          # -f fallback; -N = import without mounting
+  zpool import -f -N main          # -f fallback; -N = import without mounting
   zpool status                       # ONLINE, no errors
-  zpool scrub <pool>                 # integrity check before any change
-  zfs snapshot -r <pool>@migration-pre
+  zpool scrub main                 # integrity check before any change
+  zfs snapshot -r main@migration-pre
   ```
   **Verify**: scrub completes clean (`zpool status` after).
-- [ ] **2.9** ACL/ownership change — **test on a clone first**:
+- [ ] **2.9** Remap datasets (**no renames during cutover** — keeps rollback simple).
+  ACL change — **test on a clone first**:
   ```bash
-  zfs clone <pool>/Media@migration-pre <pool>/acl-test
-  zfs set acltype=posix aclmode=discard aclinherit=discard <pool>/acl-test
+  zfs snapshot main/Storage/Apps/Arr@pre-acl-change        # + Calibre, Immich/data
+  zfs clone main/Storage/Apps/Arr@pre-acl-change main/acl-test
+  zfs set acltype=posix aclmode=discard aclinherit=discard main/acl-test
   # chown/chmod a few files on the clone, read them back → then:
-  zfs destroy <pool>/acl-test
+  zfs destroy main/acl-test
   ```
-  Then per dataset (`<pool>/Media` → `/mnt/media`, …):
+  Then (pool imported with `-N`, nothing mounted yet — clean):
   ```bash
-  zfs snapshot <pool>/Media@pre-acl-change
-  zfs set acltype=posix aclmode=discard aclinherit=discard <pool>/Media
-  zfs set mountpoint=/mnt/media <pool>/Media
-  mkdir -p /mnt/media && zfs mount <pool>/Media
-  chown -R 990:987 /mnt/media          # media uid:gid; Immich → immich service uid
-  chmod -R u+rwX,g+rwX,o-rwx /mnt/media
+  # Immich — real dataset, one-liner:
+  zfs set acltype=posix aclmode=discard aclinherit=discard main/Storage/Apps/Immich/data
+  zfs set mountpoint=/mnt/immich main/Storage/Apps/Immich/data
+  # Media — mount the Arr dataset, then shuffle the media/ subdir up (instant, same fs):
+  zfs set acltype=posix aclmode=discard aclinherit=discard main/Storage/Apps/Arr
+  zfs set mountpoint=/mnt/media main/Storage/Apps/Arr
+  mkdir -p /mnt/media && zfs mount main/Storage/Apps/Arr
+  mv /mnt/media/media/* /mnt/media/ && rmdir /mnt/media/media
+  mkdir /mnt/media/.truenas-app
+  mv /mnt/media/{configs,logs,server,temp} /mnt/media/.truenas-app/ 2>/dev/null || true
+  #   (nothing deleted — TrueNAS app data preserved for the future Borg backup)
+  # References — same pattern:
+  zfs set acltype=posix aclmode=discard aclinherit=discard main/Storage/Apps/Calibre
+  zfs set mountpoint=/mnt/references main/Storage/Apps/Calibre
+  mkdir -p /mnt/references && zfs mount main/Storage/Apps/Calibre
+  mv /mnt/references/ReferencesV2/* /mnt/references/ && rmdir /mnt/references/ReferencesV2
+  mkdir /mnt/references/.truenas-app
+  mv /mnt/references/{.stfolder,accumulated_most_frequent_nouns.csv,enf_export_bad_words.txt} \
+     /mnt/references/.truenas-app/ 2>/dev/null || true
+  #   (nothing deleted — preserved for the future Borg backup)
+  # ownership (uids verified live: media 990, immich 979, gid 987):
+  chown -R 990:987 /mnt/media /mnt/references
+  chmod -R u+rwX,g+rwX,o-rwx /mnt/media /mnt/references
+  chown -R 979:987 /mnt/immich
+  chmod -R u+rwX,g+rwX,o-rwx /mnt/immich
   ```
-  (If `zfs mount` fails on pre-existing files at the mountpoint, remove them — the rescue
-  boot prevents this race.) **Verify**: `df -h` shows the three datasets mounted;
-  spot-read each consumer's directories as the service uid.
-- [ ] **2.10** Lift the VM state (zvol or raw file per 0.4):
+  **Verify**: `df -h` shows the three mountpoints; spot-read each consumer's dirs as the
+  service uid (transmission `70`, immich `979`, media `990`).
+- [ ] **2.10** Lift the VM state (zvol confirmed in recon):
   ```bash
-  cryptsetup luksOpen /dev/zvol/<pool>/<zvol> melon-old   # VM root passphrase (I5)
-  # raw-file variant: losetup -Pf <file>, then cryptsetup on the partition
+  cryptsetup luksOpen /dev/zvol/main/Storage/VMs/Melon-d6vpjk melon-old  # passphrase (I5)
   mount -o ro /dev/mapper/melon-old /mnt/melon-old
   rsync -aHAX --numeric-ids /mnt/melon-old/var/  /var/
   rsync -aHAX --numeric-ids /mnt/melon-old/home/ /home/
   rsync -aHAX --numeric-ids /mnt/melon-old/root/ /root/
+  rsync -aHAX --numeric-ids --exclude=/media --exclude=/immich --exclude=/references \
+        /mnt/melon-old/mnt/ /mnt/          # catches /mnt/archive-box and stragglers
   # exclude: /etc/ssh (keep the new host key), /nix, /boot, /dev, /proc, /sys, /run
+  # /var/lib/swapfile is recreated by the config — skip it
   ```
   Copy the repo for future switches: `/tmp/repo → /home/daniel/repos/nixos`.
   **Verify**: `du -s` source vs target roughly matches; `/var/lib/forgejo` present;
   `sudo -u <service-uid> ls /mnt/…` reads data.
 - [ ] **2.11** Enable auto-import + clean reboot: uncomment
-  `boot.zfs.extraPools = [ "<pool>" ]` in `~/repos/nixos`, then
+  `boot.zfs.extraPools = [ "main" ]` in `~/repos/nixos`, then
   `nixos-rebuild switch --flake ~/repos/nixos#melon` and `reboot` (normal boot).
-  **Verify**: `zpool list` shows the pool imported by `zfs-import-<pool>.service`;
+  **Verify**: `zpool list` shows the pool imported by `zfs-import-main.service`;
   datasets mounted; `systemctl --failed` empty.
   ⛔ **GATE 2**: user confirms the box is stable before decommissioning begins.
 - [ ] **2.12** Service verification checklist (sign-off):
@@ -225,19 +287,25 @@ reservation-ready router, VM root LUKS passphrase at hand (I5).
   - `nixos-rebuild dry-build` OK; CI passes on melon again; unpoller gone (I7)
   ⛔ **GATE 2.12**: full checklist green + retention period elapsed (I8).
 
-## Phase 3 — Decommission & cleanup (after GATE 2.12)
+## Phase 3 — Decommission & handoff (after GATE 2.12)
+
+Scope note (user decision, 2026-12-20): **no TrueNAS data is deleted in this project.**
+Decommissioned software (tdarr, HAOS, copyparty, radish, the stopped NIXOS VM, all app
+stores) simply stops running; its datasets stay untouched on `main` for a future
+Borg-backup transition (out of scope).
 
 Owner: `both`.
 
-- [ ] **3.1** Copy `.system/configs-<uuid>/*.db` off the pool (last TrueNAS configs).
-- [ ] **3.2** `zfs destroy <pool>/<zvol>` (VM disk — **only now** does the TrueNAS
-  rollback stop working), then
-  `zfs destroy -r <pool>/.system <pool>/ix-apps <pool>/.ix-virt`
-  (+ `<pool>/ix-applications` if present).
-- [ ] **3.3** Remove the old melon key from `secrets/secrets.nix` `systems`;
-  `agenix -r`; switch.
-- [ ] **3.4** `zpool set failmode=wait <pool>` (SCALE ships `failmode=continue`).
-- [ ] **3.5** Remove/repurpose the TrueNAS boot drive (closes the rollback window).
+- [ ] **3.1** Record the dataset inventory for handoff: `zfs list -r main` saved to the
+  migration scratch dir (the future Borg backup consumes this list).
+- [ ] **3.2** Keep the VM zvol `main/Storage/VMs/Melon-d6vpjk` and the TrueNAS boot drive
+  until the agreed retention period (I8) elapses — the rollback path stays alive.
+- [ ] **3.3** After retention: remove the old melon host key from
+  `secrets/secrets.nix` `systems`; `agenix -r`; switch. (Not before — the VM may still be
+  rolled back to.)
+- [ ] **3.4** Verify `zpool get failmode main` is `wait` (already set — no change needed).
+- [ ] **3.5** Repurpose/remove the TrueNAS boot drive (user's call; closes the rollback
+  window).
 - [ ] **3.6** Docs: update `docs/debug.md` topology (drop pumpkin/radish rows), mark
   `docs/persistence-plan.md` superseded, mark this plan done. Commit.
 
@@ -245,9 +313,24 @@ Owner: `both`.
 
 1. Power off; select the TrueNAS drive in the BIOS boot menu.
 2. TrueNAS boots; middleware re-imports the pool (it force-imports routinely).
-3. If SMB shares fail (we changed mountpoints): from the TrueNAS shell, per recon 0.1:
-   `zfs inherit mountpoint <pool>/Media` (and the others) — restores `/mnt/<pool>/…` paths.
-   The chown pass is harmless to the VM: its CIFS mounts force `uid=media`.
+3. If SMB shares fail (we changed mountpoints/shuffled dirs): from the TrueNAS shell:
+   ```bash
+   zfs inherit mountpoint main/Storage/Apps/Arr main/Storage/Apps/Calibre main/Storage/Apps/Immich/data
+   zfs mount -a
+   # reverse the in-dataset shuffles (all instant renames):
+   mkdir -p /mnt/main/Storage/Apps/Arr/media
+   mv /mnt/main/Storage/Apps/Arr/{books,clamav,downloads,movies,music,music_clean,old_music,tv} \
+      /mnt/main/Storage/Apps/Arr/media/
+   mv /mnt/main/Storage/Apps/Arr/.truenas-app/* /mnt/main/Storage/Apps/Arr/ 2>/dev/null
+   rmdir /mnt/main/Storage/Apps/Arr/.truenas-app
+   mkdir -p /mnt/main/Storage/Apps/Calibre/ReferencesV2
+   find /mnt/main/Storage/Apps/Calibre -maxdepth 1 -mindepth 1 ! -name config -exec mv {} \
+      /mnt/main/Storage/Apps/Calibre/ReferencesV2/ \;
+   mv /mnt/main/Storage/Apps/Calibre/ReferencesV2/.truenas-app \
+      /mnt/main/Storage/Apps/Calibre/ 2>/dev/null
+   ```
+   (`config/` is a separate dataset whose mountpoint never changed.) The chown pass is
+   harmless to the VM: its CIFS mounts force `uid=media`.
 4. Start the melon VM by hand (autostart was disabled at 2.1): UI or
    `midclt call vm.start <id>`. The VM boots its unchanged config and CIFS mounts.
 
