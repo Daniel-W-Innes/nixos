@@ -14,7 +14,7 @@ Supersedes `docs/persistence-plan.md` (local ZFS datasets replace NFS-to-pumpkin
 |---|---|---|
 | I1 | Pool layout: drive count, vdev/raidz level, pool name | Phase 0 |
 | I2 | ✓ Dell PowerEdge T430 (SN 1X3PT52); 5/8 3.5" bays used → 3 free for the new drive | Phase 0 |
-| I3 | New OS drive: size/interface; TrueNAS boot drive type | Phase 1.7 |
+| I3 | New OS drive: ✓ **ST2000NM0033** (Constellation ES.3, 2TB, 7200rpm, SATA 6Gb/s, CMR, enterprise) chosen over ST2000DL003 / WD1002FAEX — all three are SATA; SMART ✓ PASSED on onion (0 reallocated/pending/uncorrectable, 0 CRC, 19,458 POH, no ATA lock, 512n) — long self-test skipped by user; TrueNAS boot drive type (for BIOS rollback path) | Phase 1.7 |
 | I4 | ✓ iDRAC (IPMI 2.0, KCS) — remote console + virtual media for the installer | Phase 2.3 |
 | I5 | Melon VM root **LUKS passphrase** | Phase 2.10 |
 | I6 | UPS attached to the box? which TrueNAS snapshot/scrub schedules to keep? | Phase 0 |
@@ -205,6 +205,13 @@ reservation-ready router, VM root LUKS passphrase at hand (I5).
   install -m 0644 melon-bare.pub /mnt/etc/ssh/ssh_host_ed25519_key.pub
   ```
   **Verify**: facter.json shows real hardware; key perms correct.
+  **Mid-cutover config fixes**: git.lc.brotherwolf.ca **is** melon, so it is offline
+  from 2.2 until first boot — the normal edit→push→pull loop cannot run mid-cutover.
+  If a config fix is needed while melon is down: rsync the workstation working tree
+  over (2.5 pattern), or pull from the GitHub mirror
+  `github.com/Daniel-W-Innes/nixos` (make sure it's pushed up to date **before**
+  2.2). After cutover the normal flow resumes unchanged — same IP, forgejo data
+  lifted with `/var/lib/forgejo`.
 - [ ] **2.6** Install: `nixos-install --flake /tmp/repo#melon --no-root-passwd`.
   **Verify**: completes; bootloader on the new ESP. *Rollback: reboot → TrueNAS.*
 - [ ] **2.7** First boot into **rescue** (stops services racing the mounts): at the
