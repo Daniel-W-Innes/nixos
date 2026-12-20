@@ -16,6 +16,50 @@ high-impact gaps the plan's own verify steps won't catch.
 
 ---
 
+## Disposition (2026-12-20, plan updated)
+
+- **B1 ACCEPTED** — 2.10 opens `…-part2` / LUKS by-uuid.
+- **B2 ACCEPTED** — 1.5 adds a systemd-boot rescue entry (or flips `editor`).
+- **B3 ACCEPTED (amended)** — worse than stated: rescue also has no network. 2.7–2.10
+  are now explicit iDRAC-console sessions; 2.7 starts NetworkManager for the address
+  check; ssh returns at 2.11.
+- **B4 ACCEPTED** — `zfs set com.sun:auto-snapshot=true main` at 2.8; frequencies set
+  explicitly; scrub/snapshots moved from 1.1 to 1.5 (avoids the weekly failed unit on
+  the pool-less VM); timer check at 2.12.
+- **B5 ACCEPTED** — zfs.nix overrides `boot.kernelPackages` to the default (6.18) line.
+- **B6 ACCEPTED** — repo parked at `/mnt/home/daniel/repos/nixos` at the end of 2.6.
+- **B7 REJECTED (premise)** — `generic/autoUpgrade.nix` is **not imported** (whole-repo
+  grep: only the file itself; no `nixos-upgrade` unit on the live VM). No daily
+  self-rebuild, mirror not load-bearing. Guard note added to the plan instead.
+- **B8 ACCEPTED** — 2.5 replaces both `hardware-configuration.nix` (swap devices
+  stripped) and facter.json.
+- **B9 ACCEPTED** — rollback runbook unmounts before `zfs mount -a`.
+- **H1 ACCEPTED** — transmission `UMask = 0002` in 1.5; setgid pass in 2.9; write-path
+  test in 2.12; immich tmpfiles 0700 accepted as harmless.
+- **H2 ACCEPTED** — scrub budgeted 8–24 h, may overlap 2.9/2.10; swapfile excluded;
+  whole cutover budgeted 1–2 days.
+- **H3 CLOSED** — user chose **`boot.initrd.network.ssh`** unlock (I10 ✓); config
+  added to 1.5, 2.4 note updated, 2.12 gains the unlock test.
+- **H4 ACCEPTED** — plan says 3 CIFS; calibre-server dropped from 2.12; dead file
+  disposition moved to 3.9.
+- **H5 ACCEPTED** — 2.5 commands host-labeled; key files `scp`'d to the installer.
+- **H6 ACCEPTED** — 2.3 gates on `ls /sys/firmware/efi` with a legacy-BIOS fallback.
+- **M1 ACCEPTED** — per-name guarded moves + `ls -la` pre-checks.
+- **M2 CLOSED** — user confirmed nothing outside the repo syncs ReferencesV2
+  (leftover marker); 2.9 note updated.
+- **M3 ACCEPTED** — `setpriv` verifies; uid-map preservation documented.
+- **M4 ACCEPTED** — cleanup to the real NIC name added to Phase 3; 2.12 notes the
+  current lo-only behavior.
+- **M5 ACCEPTED** — secret names + exact removal sites in 1.5; doc list in 3.6;
+  persistence-plan.md does not exist on this branch (3.6 says so).
+- **M6 ACCEPTED** — media 990/987 block explicitly kept in 1.5.
+- **M7 ACCEPTED** — explicit smartd.conf directives; smartd-on-virtio check at 1.3.
+- **M8 ACCEPTED** — 0.6 marked done; GATE 0 line cleaned up.
+- **M9 ACCEPTED** — 3.8 `canmount=off` post-retention with runbook reverse step.
+- **M10 ACCEPTED** — write-path test in 2.12.
+
+---
+
 ## Blockers
 
 ### B1 — 2.10's `luksOpen` targets the whole zvol; the VM disk is partitioned
