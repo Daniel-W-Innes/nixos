@@ -139,6 +139,21 @@ UPS: mode MASTER, no driver configured (presumably nothing wired).
 - **CI runners run as non-root** (`User=gitea-runner` on melon, same pattern on
   onion) — the reason the initrd hostKeys path must be build-readable by non-root
   (see 1.4/1.5: `/etc/melon-bare`, not `/root/…`).
+- **TrueNAS scrub duration is ~3.3 days, not 8–24 h** (live `zpool status`,
+  2026-12-28): the weekly Sunday-00:00 scrub of `main` runs ~180 M/s over 52 T —
+  started Dec 27 00:00, 42% done at ~36 h, ~2 days remaining. The pool therefore
+  scrubs roughly half of every week. While it runs, the VM zvol's scattered-read
+  latency starved transmission's startup past its 600 s start timeout (the 1.3
+  switch failure, recovered 2026-12-28: `zpool scrub -s main` freed the D-state
+  daemon, but it became an unreapable zombie still defeating the config-dir
+  lock — cleared via `nixos-rebuild boot` (writes the boot entry without
+  activation) + reboot; transmission started cleanly once the namespace came
+  up).
+  Re-read 2.8 with this duration: the post-import scrub on NixOS will also take
+  ~3 days, so the 2.9/2.10 concurrency acceptance and the GATE 2 timeline should
+  assume scrub-throttled I/O throughout — or stop the scrub (`zpool scrub -s`) if
+  sequencing matters more than scrub progress (progress is lost; it reruns next
+  Sunday).
 - **Melon `/boot` is root-only** (`fmask=0077,dmask=0077`) — the ESP copy of the
   initrd is not world-readable, but the initrd's **store copy** is, so the key-exposure
   analysis in 1.5 stands regardless.
@@ -276,7 +291,7 @@ Owner: `claude` (edits), `user` (deploy).
 - [x] **1.2** Build gates: `nix flake check` (known pre-existing deadnix/statix failures
   excepted), `nix build .#checks.x86_64-linux.melon-vm-test`, CI build
   (`nixos-rebuild build --flake .#melon`).
-- [ ] **1.3** User: switch the VM to this commit; verify all services healthy
+- [x] **1.3** User: switch the VM to this commit; verify all services healthy
   (Prometheus targets up, no failed units) — proves the 2.4.4 module builds and loads.
   Also confirm smartd stays green on virtio disks (with `-q nodev0` it finds no
   devices and exits 0 — no failed unit).
