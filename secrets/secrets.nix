@@ -9,10 +9,13 @@ let
   ];
 
   melon = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGfXv9Rj3ehko7lxuR5FEVfp6muQgeVD3s9O5SP3JHDk";
+  # bare-metal melon host key (initrd ssh unlock, plan 1.4) — old VM key stays until 3.4
+  melonBare = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJjJvE+aM7FdCQcJo/B7BNIw+vHQ6FEbhfKpOASXVbf8";
   onion = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIIBpuKeJyjChW46/PGlgXdvAV/suVKaDkWbPEV7SzDDt";
   cucamelon = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIP3kSQXEiRArrxyhSp27n2pIRUbxS0khtn4zI/y3kgna";
   systems = [
     melon
+    melonBare
     onion
     cucamelon
   ];
