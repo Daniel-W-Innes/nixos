@@ -94,6 +94,14 @@ in
     # "nvidia", and the initrd module closure fails on it. Tolerate missing
     # modules: OOT drivers are hardware the VM doesn't have anyway.
     allowMissingModules = true;
+
+    # initrd-ssh unlock is a bare-metal cutover mechanism (plan 1.5): its
+    # hostKeys source is /etc/melon-bare on the install machine, and the
+    # initrdSecrets script copies that path when the bootloader is
+    # installed — which this test does inside the guest (bootSwitchCheck
+    # and the disk-image build), where the file does not exist. The harness
+    # never unlocks LUKS, so disable the unlock sshd entirely.
+    network.ssh.enable = lib.mkForce false;
   };
 
   systemd = {

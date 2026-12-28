@@ -29,10 +29,6 @@ in
     publicKeys = users ++ systems;
     armor = true;
   };
-  "copyparty-metrics.age" = {
-    publicKeys = users ++ systems;
-    armor = true;
-  };
   "qbittorrent-webui-password.env.age" = {
     publicKeys = users ++ systems;
     armor = true;
@@ -46,10 +42,6 @@ in
     armor = true;
   };
   "unpoller-password.age" = {
-    publicKeys = users ++ systems;
-    armor = true;
-  };
-  "pumpkin-smb-credentials.age" = {
     publicKeys = users ++ systems;
     armor = true;
   };

@@ -154,9 +154,10 @@ UPS: mode MASTER, no driver configured (presumably nothing wired).
   assume scrub-throttled I/O throughout — or stop the scrub (`zpool scrub -s`) if
   sequencing matters more than scrub progress (progress is lost; it reruns next
   Sunday).
-- **Melon `/boot` is root-only** (`fmask=0077,dmask=0077`) — the ESP copy of the
-  initrd is not world-readable, but the initrd's **store copy** is, so the key-exposure
-  analysis in 1.5 stands regardless.
+- **Melon `/boot` is root-only** (`fmask=0077,dmask=0077`) — and the key rides only
+  in the ESP initrd (appended by initrdSecrets at bootloader-install time), never in
+  the store copy, so the exposure surface is the root-only ESP file alone (corrected
+  2026-12-28; see Accepted risks).
 
 ## Global rules (never violate)
 
@@ -180,12 +181,14 @@ UPS: mode MASTER, no driver configured (presumably nothing wired).
   serial ordering costs another 8–24 h, the pre-modification snapshot is the logical
   safety net, and every 2.9/2.10 step is reversible. GATE 2 still requires the scrub
   clean before any decommissioning (GPT H7 — accepted with mitigation).
-- **Initrd host-key exposure**: `hostKeys = [ /etc/melon-bare ]` embeds the host
-  private key in the initrd, and the initrd is a world-readable Nix store path on
-  melon (the `/boot` copy itself is root-only, fmask=0077). Accepted for a home
-  setup: no binary-cache pushes, and anyone who can read the store can also reach
-  the box physically or via a local account. The alternative (a separate initrd key
-  or `ignoreEmptyHostKeys`) buys a fingerprint mismatch at every unlock instead.
+- **Initrd host-key exposure**: `hostKeys = [ /etc/melon-bare ]` appends the host
+  private key to the initrd on the ESP at bootloader-install time (systemd-boot
+  supports initrd secrets; the store-path initrd never contains the key — verified
+  2026-12-28). The `/boot` copy is root-only (fmask=0077), so exposure is the ESP
+  file only. Accepted for a home setup: no binary-cache pushes, and anyone who can
+  read the ESP can also reach the box physically or via a local account. The
+  alternative (a separate initrd key or `ignoreEmptyHostKeys`) buys a fingerprint
+  mismatch at every unlock instead.
 - **Post-retention the OS drive is a single point of failure** until the future
   Borg-backup transition lands (out of scope). Interim recovery = rebuild from the
   flake + agenix via the 2.4–2.6 pattern; persistent root state is unprotected in
@@ -302,7 +305,7 @@ Owner: `claude` (edits), `user` (deploy).
 
 Owner: `both`.
 
-- [ ] **1.4** Generate the new host key (workstation):
+- [x] **1.4** Generate the new host key (workstation):
   `ssh-keygen -t ed25519 -f melon-bare -N '' -C 'melon-bare-metal'`. Install a copy
   for the build machines: `install -m 0644 melon-bare /etc/melon-bare` — **not
   `/root/…`**: melon's CI runner builds as non-root `gitea-runner` and `/root` is
@@ -312,13 +315,13 @@ Owner: `both`.
   `AGENIX_RULES=secrets/secrets.nix nix run github:ryantm/agenix#agenix -- -r`.
   **Verify**: `agenix -c` lists the new key; re-activate the VM — `/run/agenix/*` still
   provision (VM decrypts with its own key).
-- [ ] **1.5** Cutover edits on a separate commit/branch (**never switched onto the VM**):
+- [x] **1.5** Cutover edits on a separate commit/branch (**never switched onto the VM**):
   - remove the **3 live** CIFS `fileSystems` entries (`arr.nix`, `immich.nix`,
     `bookorbit.nix`) + drop `pumpkin-smb-credentials` and `cifs` from
     `supportedFilesystems`. **Keep the `media` 990/987 user/group block in `smb.nix`**
     (daniel's `media` membership + ~15 services depend on it). `calibre.nix` is dead
-    code (not imported — `server/all.nix`); delete the file or leave it, it changes
-    nothing.
+    code (not imported — `server/all.nix`); deleted — it referenced the retired
+    `pumpkin-smb-credentials` secret.
   - remove the copyparty exporter and retire its secret (`copyparty-metrics.age`), and
     retire `pumpkin-smb-credentials.age` (`secrets/secrets.nix:29-32,49-52`); smokeping:
     drop the `pumpkin.lc.brotherwolf.ca` host entry only (`visibility.nix:1140`);
@@ -331,15 +334,13 @@ Owner: `both`.
     four frequencies set explicitly to 0 — the module creates **all five timers**
     regardless (0 only skips snapshot *creation*; cleanup still runs, prefix-scoped).
     Inert until the pool exists and 2.8's `com.sun:auto-snapshot=true` (review B4/M6).
-  - **rescue boot entry** (2.7 depends on it — `min.nix:16` sets
-    `systemd-boot.editor = false`, there is no `e`): add a
-    `boot.loader.systemd-boot.extraEntries` entry with
-    `systemd.unit=rescue.target` (exact form at edit time), or simply flip
-    `editor = true` in the cutover commit. Both fine; pick at edit time. Note:
-    `extraEntries` needs explicit linux/initrd paths and goes stale at the first
-    kernel update — fine as a cutover tool; remove it at 3.9. (Alternative to
-    2.6's `--root-passwd`: `systemd.setenv=SYSTEMD_SULOGIN_FORCE=1` in the entry's
-    options line.)
+  - **rescue access** (2.7 depends on it — `min.nix:16` sets
+    `systemd-boot.editor = false`, there is no `e`): flip
+    `boot.loader.systemd-boot.editor = lib.mkForce true` in
+    `hosts/melon/configuration.nix` (chosen over `extraEntries`: the builder
+    copies kernels under hashed store-subdir names, unknowable at edit time, so
+    a static entry would be stale from day one). At 2.7: `e` at the boot menu,
+    append `systemd.unit=rescue.target`, boot. Restore `editor = false` at 3.9.
   - **initrd ssh unlock** (I10): `boot.initrd.network.enable = true;` and
     ```nix
     boot.initrd.network.ssh = {
@@ -352,14 +353,22 @@ Owner: `both`.
     ssh instead of the iDRAC console (NIC driver comes via the new facter.json's
     `availableKernelModules`). The initrd fingerprint is **stable** — it is the same
     key the system sshd uses (pre-seeded at 2.5), so the workstation's known_hosts
-    settles once. The key is baked into the initrd at build time, so **every machine
-    that builds this commit needs `/etc/melon-bare`** (workstation: 1.4; installer:
-    2.5; melon: 2.5's `/mnt/etc` install). Don't open a PR with this commit before
-    the cutover — CI on the VM would fail on the missing key. Exposure trade-off:
-    see Accepted risks.
+    settles once. The key is copied by the initrdSecrets script at
+    **bootloader-install time**, not build time (the script embeds the literal
+    path; verified 2026-12-28: the vm-test's disk-image VM died with
+    `cp: cannot stat '/etc/melon-bare'`). So **every machine that installs this
+    config's bootloader needs `/etc/melon-bare`**: the installer (2.6) and melon
+    itself for every post-cutover switch (2.5's `/mnt/etc` install). Build-only
+    machines (onion's toplevel builds, CI's `nixos-rebuild build`) never read the
+    file — the 1.4 onion copy is belt-and-braces. The vm-test harness disables
+    initrd-ssh (`tests/vm-test-module.nix`) — its guest installs the bootloader
+    without the file and never unlocks LUKS. Exposure trade-off: see Accepted
+    risks.
   - transmission group-write fix (review H1): in `arr.nix` set
-    `systemd.services.transmission.serviceConfig.UMask = "0002"` — upstream's 0066
-    makes new downloads unreadable by the rest of gid 987.
+    `systemd.services.transmission.serviceConfig.UMask = lib.mkForce "0002"` —
+    upstream's 0066 (a plain definition in the nixpkgs module, so mkForce is
+    required — plain 0002 conflicts at eval) makes new downloads unreadable by
+    the rest of gid 987.
   **Verify**: `nix flake check` + `nixos-rebuild build` (build only).
 - [x] **1.6** User: physically install the new OS drive (leave it unassigned in TrueNAS). Verified 2026-12-27: detected as `sdf` (serial Z1X5Q6YB), unassigned, clean, 30°C. **2026-12-28 addendum**: `sdf` currently carries a single leftover Linux-filesystem partition (1.8T) — expected, 2.4's `mklabel gpt` destroys it; the serial match is the guard.
 - [ ] **1.7** Pre-cutover checks & inputs (owner: `user`; all before Phase 2):
@@ -492,8 +501,9 @@ iDRAC virtual-media host, the initrd-unlock client, and the shell for all of Pha
   before rebooting out of the installer — the *persistent* firmware boot order stays
   on the TrueNAS drive, which is exactly what makes rollback a plain reboot. Unlock
   from the workstation over initrd ssh (accept the fingerprint once), then boot into
-  **rescue** (stops services racing the mounts). There is no `e`
-  (`editor = false` in min.nix) — use the rescue entry added in 1.5. This and
+  **rescue** (stops services racing the mounts). The cutover commit enables the
+  boot editor (1.5) — press `e` at the boot menu, append
+  `systemd.unit=rescue.target`, boot. This and
   2.8–2.10 are **iDRAC-console sessions as root** (the cutover password from 2.6):
   rescue has no network and no sshd, and the fresh system has no authorized_keys yet
   (activation hasn't run). For the reservation check: `systemctl start NetworkManager`,
@@ -696,8 +706,8 @@ Owner: `both`.
   stays, it's the UDM Pro Max) plus the pumpkin mentions in `CLAUDE.md:17`,
   `docs/debug.md:11`, `docs/debug/transmission.md:12-13`, `docs/debug/known-noise.md:16`,
   `docs/debug/planned-fixes.md:10`, `docs/debug/lidarr.md:9`,
-  `docs/debug/worked-example.md:9`, and the stale comments `arr.nix:256` (says
-  "CIFS"), `arr.nix:268` (says "pumpkin"). Mark
+  `docs/debug/worked-example.md:9` (the arr.nix CIFS/pumpkin comments were
+  fixed in the 1.5 commit). Mark
   this plan done; commit (including the replaced
   `hosts/melon/hardware-configuration.nix` + facter.json from 2.5).
 - [ ] **3.8** After the retention period (3.3) elapses, on `main`:
@@ -713,12 +723,12 @@ Owner: `both`.
   - Destroy the TrueNAS-era `auto-*` snapshots — zfstools prunes only its own
     `zfs-auto-snap_*` prefix, so they'd accumulate forever — **keeping**
     `migration-pre` and the three `pre-acl-change` snapshots.
-- [ ] **3.9** Repo hygiene: dispose of the dead modules — `generic/server/calibre.nix`
-  and `generic/autoUpgrade.nix` (the latter sets a daily self-rebuild from the GitHub
-  mirror but is **not imported** — either wire it up deliberately or delete the file;
-  an operator reading it assumes auto-updates run); remove the 1.5 rescue boot entry
-  (stale after the first kernel update); clean up the `prometheus.nix`
-  `firewallFilter -i enp8s0` to the real NIC name.
+- [ ] **3.9** Repo hygiene: dispose of the dead module `generic/autoUpgrade.nix`
+  (sets a daily self-rebuild from the GitHub mirror but is **not imported** —
+  either wire it up deliberately or delete the file; an operator reading it
+  assumes auto-updates run; `generic/server/calibre.nix` was deleted in 1.5);
+  restore `boot.loader.systemd-boot.editor = false` (the 1.5 cutover flip);
+  clean up the `prometheus.nix` `firewallFilter -i enp8s0` to the real NIC name.
 
 ## Rollback runbook (any point while the rollback path is alive)
 
@@ -785,7 +795,7 @@ Owner: `both`.
 | `--no-root-passwd` leaves `root:!:` — rescue's sulogin exits "root account is locked" | 2.6 uses `--root-passwd`; that password unlocks 2.7's rescue console |
 | rsync anchored excludes match relative to the **transfer root** | `/lib/swapfile` for the `var/` copy, `/daniel/repos` for the `home/` copy |
 | `zfs set mountpoint` auto-mounts an unmounted dataset (`canmount=on`); `zfs clone` does not auto-mount | 2.9 has no explicit `zfs mount`; clones get dedicated mountpoints |
-| initrd-ssh asserts `hostKeys != []` (unless `ignoreEmptyHostKeys`); key files go through `boot.initrd.secrets` → baked into the initrd at build time | 1.5 sets `hostKeys = [ /etc/melon-bare ]`; the key must exist on **every machine that builds this commit** (1.4/2.5) — and be readable by non-root build users (CI runs as `gitea-runner`) |
+| initrd-ssh asserts `hostKeys != []` (unless `ignoreEmptyHostKeys`); key files go through `boot.initrd.secrets`; systemd-boot supports initrd secrets → the initrdSecrets script appends them at **bootloader-install time** (the script embeds the literal source path — verified: the disk-image VM fails with `cp: cannot stat '/etc/melon-bare'`) | 1.5 sets `hostKeys = [ /etc/melon-bare ]`; the key must exist on every machine that **installs the bootloader** (installer 2.6; melon for every switch — 1.4/2.5), 0644 so non-root builders can read it too; the vm-test harness disables initrd-ssh (`tests/vm-test-module.nix`) — its guest installs the bootloader without the file |
 | zfstools prunes only its own `zfs-auto-snap_*` prefix; TrueNAS `auto-*` snapshots never expire on NixOS | 3.8 destroys them post-retention |
 | Melon's `/boot` is `fmask=0077,dmask=0077` (root-only) but the initrd is also a world-readable **store path** | the initrd key-exposure analysis holds regardless of ESP perms |
 

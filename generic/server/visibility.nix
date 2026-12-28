@@ -8,11 +8,6 @@
 
 {
   age.secrets = {
-    prom-copyparty-metrics = lib.mkIf config.services.prometheus.enable {
-      file = secretsDir + /copyparty-metrics.age;
-      owner = "prometheus";
-      group = "prometheus";
-    };
     grafana-admin-password = lib.mkIf config.services.grafana.enable {
       file = secretsDir + /grafana-admin-password.age;
       owner = "grafana";
@@ -779,21 +774,6 @@
           ];
         }
         {
-          job_name = "copyparty";
-          scheme = "https";
-          metrics_path = "/.cpr/metrics";
-          tls_config.insecure_skip_verify = false;
-          basic_auth = {
-            username = "metrics";
-            password_file = config.age.secrets.prom-copyparty-metrics.path;
-          };
-          static_configs = [
-            {
-              targets = [ "pumpkin.lc.brotherwolf.ca:30266" ];
-            }
-          ];
-        }
-        {
           job_name = "node_exporter";
           static_configs = [
             {
@@ -1137,7 +1117,6 @@
             "8.8.8.8"
             "onion.lc.brotherwolf.ca"
             "cucamelon.lc.brotherwolf.ca"
-            "pumpkin.lc.brotherwolf.ca"
             "www.google.com"
             "github.com"
           ];

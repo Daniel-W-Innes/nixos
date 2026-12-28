@@ -212,21 +212,6 @@ in
     };
   };
 
-  fileSystems."/mnt/media" = {
-    device = "//pumpkin.lc.brotherwolf.ca/Media";
-    fsType = "cifs";
-    options = [
-      "credentials=${config.age.secrets.pumpkin-smb-credentials.path}"
-      "x-systemd.automount"
-      "noauto"
-      "nofail"
-      "uid=media"
-      "gid=media"
-      "file_mode=0660"
-      "dir_mode=0770"
-    ];
-  };
-
   services.vpnConfinement = {
     enable = true;
     namespaces.pia = {
@@ -253,7 +238,7 @@ in
       enable = true;
       namespace = "pia";
       # baseline, not strict: strict makes the whole tree read-only, which
-      # would break downloads on the /mnt/media CIFS mount.
+      # would break downloads on the pool-backed /mnt/media mount.
       hardeningProfile = "baseline";
     };
 
@@ -265,9 +250,15 @@ in
     serviceConfig.Restart = "on-failure";
 
     # Startup loads ~4000 torrents synchronously and stats their files over
-    # the pumpkin CIFS mount; the 90s default times out long before READY
+    # /mnt/media; the 90s default times out long before READY
     # (2026-09-18 incident). Same pattern as forgejo's TimeoutStartSec=600.
     serviceConfig.TimeoutStartSec = 600;
+
+    # Upstream's 0066 umask makes new downloads unreadable by the rest of
+    # gid 987 (navidrome/jellyfin/arr). The CIFS uid-force is gone with the
+    # cutover, so real umasks apply (plan 1.5, review H1). mkForce: the
+    # nixpkgs module sets 0066 with a plain definition.
+    serviceConfig.UMask = lib.mkForce "0002";
 
     # This is a hack to ensure the queue.json file exists before transmission starts, as it doesn't create it on its own and fails if it doesn't exist.
     serviceConfig.ExecStartPre = lib.mkAfter [

@@ -23,7 +23,7 @@ let
       # textfile collector only reads *.prom files, so the .tmp suffix keeps a
       # partially-written file invisible; mv makes the swap atomic.
       dir=/run/iperf-probe
-      for target in cucamelon.lc.brotherwolf.ca onion.lc.brotherwolf.ca pumpkin.lc.brotherwolf.ca; do
+      for target in cucamelon.lc.brotherwolf.ca onion.lc.brotherwolf.ca; do
         out="$dir/iperf3-$target.prom"
         tmp="$out.tmp"
         {
