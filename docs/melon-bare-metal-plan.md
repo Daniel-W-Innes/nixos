@@ -241,7 +241,7 @@ sign-off (I8 before GATE 2, I5 before 2.10). **Rollback**: none (read-only).
 
 Owner: `claude` (edits), `user` (deploy).
 
-- [ ] **1.1** New `generic/server/zfs.nix` (imported where the other
+- [x] **1.1** New `generic/server/zfs.nix` (imported where the other
   `generic/server/*.nix` are):
   - `boot.supportedFilesystems = [ "zfs" ]`, `networking.hostId = "5cdd15a7"` (matches
     SCALE → import needs no `-f`).
@@ -273,7 +273,7 @@ Owner: `claude` (edits), `user` (deploy).
     `autoSnapshot` is inert until `com.sun:auto-snapshot=true` is set on the pool
     (review B4).
   (`services.zfs.trim` is on by default.)
-- [ ] **1.2** Build gates: `nix flake check` (known pre-existing deadnix/statix failures
+- [x] **1.2** Build gates: `nix flake check` (known pre-existing deadnix/statix failures
   excepted), `nix build .#checks.x86_64-linux.melon-vm-test`, CI build
   (`nixos-rebuild build --flake .#melon`).
 - [ ] **1.3** User: switch the VM to this commit; verify all services healthy
