@@ -202,7 +202,7 @@ Owner: `both`.
     `systemd.services.transmission.serviceConfig.UMask = "0002"` — upstream's 0066
     makes new downloads unreadable by the rest of gid 987.
   **Verify**: `nix flake check` + `nixos-rebuild build` (build only).
-- [ ] **1.6** User: physically install the new OS drive (leave it unassigned in TrueNAS).
+- [x] **1.6** User: physically install the new OS drive (leave it unassigned in TrueNAS). Verified 2026-12-27: detected as `sdf` (serial Z1X5Q6YB), unassigned, clean, 30°C.
 
 ## Phase 2 — Cutover (one-shot; master rollback = boot the TrueNAS drive)
 
