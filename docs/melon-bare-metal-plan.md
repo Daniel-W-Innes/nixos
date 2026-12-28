@@ -459,8 +459,14 @@ iDRAC virtual-media host, the initrd-unlock client, and the shell for all of Pha
   install -m 0600 /root/melon-bare     /mnt/etc/ssh/ssh_host_ed25519_key
   install -m 0644 /root/melon-bare.pub /mnt/etc/ssh/ssh_host_ed25519_key.pub
   install -m 0644 /root/melon-bare     /mnt/etc/melon-bare
-  #   the last one is the initrd-ssh hostKeys source (1.5) — it must survive the
-  #   install AND the 2.10 /root rsync (which merges, never deletes — safe).
+  #   /mnt/etc/melon-bare is the installed system's copy (initrd-ssh hostKeys source
+  #   for post-cutover builds on melon — 1.5); it must survive the install AND the
+  #   2.10 /root rsync (which merges, never deletes — safe).
+  install -m 0644 /root/melon-bare     /etc/melon-bare
+  #   the INSTALLER itself builds the flake at 2.6 (nixos-install) and the
+  #   initrd-ssh hostKeys path is read at build time, so the installer's own
+  #   /etc/melon-bare must exist first. The installer's /etc is a tmpfs — it
+  #   dies at reboot, harmless.
   ```
   **Verify**: facter.json shows real hardware; the new hardware-configuration.nix has
   no `qemu-guest` import and no swap devices; key perms correct. (The replaced
