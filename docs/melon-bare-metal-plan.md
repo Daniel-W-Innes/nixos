@@ -1,7 +1,8 @@
 # Melon bare-metal migration — actionable plan
 
-Status: **Ready to execute** — research complete 2026-12-20; adversarial reviews #1, #2
-and the GPT review applied (this revision, 2026-12-28). Checkboxes track progress.
+Status: **In progress** — cutover executed 2026-12-28/29; 2.1–2.9 complete (see
+"Cutover execution log" below), currently at 2.10. Research complete 2026-12-20;
+adversarial reviews #1, #2 and the GPT review applied. Checkboxes track progress.
 Supersedes `docs/persistence-plan.md` (local ZFS datasets replace NFS-to-pumpkin).
 
 **Owners**: items are tagged `user` (physical access, router, passphrases, commits),
@@ -158,6 +159,40 @@ UPS: mode MASTER, no driver configured (presumably nothing wired).
   in the ESP initrd (appended by initrdSecrets at bootloader-install time), never in
   the store copy, so the exposure surface is the root-only ESP file alone (corrected
   2026-12-28; see Accepted risks).
+
+## Cutover execution log (2026-12-28/29)
+
+- **2.3** — the iDRAC virtual CD crashed the UEFI pre-boot environment (BIOS
+  2.12.1, "invalid opcode"); the installer booted from a **USB stick** instead.
+  Device letters shifted on the installer (new drive = `sdg`, TrueNAS boot =
+  `sdf`) — every destructive command used the serial-guarded by-id path.
+  Reservation `44:a8:42:3e:f3:94` → `.140`; the old `.104` lease coexists as a
+  secondary address until a fresh DHCP request (first boot did that).
+- **2.6** — the 64G swapfile's first-boot creation is a full `dd` (~5–10 min,
+  pinned swap.nix uses dd for ext4); the parked-repo `cp -a` nested under the
+  pre-created `~/repos/nixos` dir and was hoisted.
+- **2.7** — root-over-ssh is blocked by design (`generic/ssh.nix:21`
+  `PermitRootLogin no`), and iDRAC-console pastes corrupt key material (a
+  pasted authorized_key came out mangled; the fix was `grep`-ing the key out of
+  the parked repo on the machine itself). Rescue access used
+  `systemd.debug-shell=1` (passwordless root on tty9, `Alt+F9`), then
+  `passwd daniel` + a hand-written `/etc/sudoers` granting daniel NOPASSWD
+  (activation regenerates sudoers at the 2.11 switch). All 2.8–2.10 work runs
+  from the workstation as `ssh daniel@ … sudo`. Firewall is not loaded in
+  rescue; sshd needed a manual start.
+- **2.8** — scrub was started then **stopped** (`zpool scrub -s`, 21:15) per
+  the plan's own option: it and 2.9's ownership pass were throttling each other
+  (scrub 2.7% done, 1d7h ETA). It re-runs via the autoScrub timer next Sunday
+  and must come back **clean before Phase 3** decommissioning.
+- **2.9** — `ReferencesV2` contained two dotfile dirs (`.calnotes`,
+  `.caltrash`) the mv glob skipped — moved explicitly and appended to the
+  manifest. Remote shell is zsh: globs and `[ -d ]` tests against the 770
+  root-owned trees must run inside `sudo sh -c` (zsh reports EACCES as "no
+  matches found"). Manifests live in `/root/migration-scratch/`.
+  `/mnt/immich`'s owner displays as `systemd-oom` (fresh-install uid 979)
+  until 2.10's uid-map re-pins it at the 2.11 activation — expected.
+- **2.10 (in progress)** — pending the zvol LUKS open (I5), the four rsyncs,
+  and the dry-run verify.
 
 ## Global rules (never violate)
 
@@ -399,12 +434,12 @@ hand (I5). The **workstation
 (onion) stays up and reachable for the duration** — it is the repo source (2.5), the
 iDRAC virtual-media host, the initrd-unlock client, and the shell for all of Phase 2's commands.
 
-- [ ] **2.1** Stop the VM + disable autostart: `midclt call vm.update <id> '{"autostart":
+- [x] **2.1** Stop the VM + disable autostart: `midclt call vm.update <id> '{"autostart":
   false}'` (record the old value), stop it, confirm `status: STOPPED`. Re-run the 0.2
   config backup (final state — prefix the NAS host, download promptly). *Rollback: restart the VM — nothing else changed.*
-- [ ] **2.2** Shut down TrueNAS (`poweroff`; do **not** export the pool — `-f`/hostid
+- [x] **2.2** Shut down TrueNAS (`poweroff`; do **not** export the pool — `-f`/hostid
   covers import). **Verify** the box is off. *Rollback: power back on — TrueNAS resumes.*
-- [ ] **2.3** Boot the NixOS installer via **iDRAC virtual media** (I4). **First check:
+- [x] **2.3** Boot the NixOS installer via **iDRAC virtual media** (I4). **First check:
   `ls /sys/firmware/efi` succeeds** — if the T430 boots legacy BIOS, stop and re-plan
   2.4 (GRUB + BIOS boot partition instead of systemd-boot/ESP; the live recon says
   UEFI, so this should not fire). Identify the new drive **by serial**
@@ -419,7 +454,7 @@ iDRAC virtual-media host, the initrd-unlock client, and the shell for all of Pha
   networking** (`systemctl restart NetworkManager`) after the reservation and confirm
   `ip addr` shows `.140` before 2.5.
   **Verify**: pool disks + new drive unambiguous; reservation live; `.140` confirmed.
-- [ ] **2.4** Partition + LUKS the new drive (GPT, ESP 1 GiB, LUKS-ext4 root).
+- [x] **2.4** Partition + LUKS the new drive (GPT, ESP 1 GiB, LUKS-ext4 root).
   **Second independent confirmation immediately before `parted`**: re-read the
   target's serial/model/capacity, confirm its partition table is the expected
   leftover from 1.6 (or blank) — never a pool disk — and that no pool-member serial
@@ -442,7 +477,7 @@ iDRAC virtual-media host, the initrd-unlock client, and the shell for all of Pha
   workstation's ssh prompt at every boot (the initrd sshd, configured in 1.5) — the
   iDRAC console is only the Phase 2 shell, never the unlock surface. Accept the
   initrd sshd's fingerprint at the first unlock — it equals the system's (melon-bare).
-- [ ] **2.5** Prepare the flake. Host labels: **[W]** = workstation, **[I]** = installer.
+- [x] **2.5** Prepare the flake. Host labels: **[W]** = workstation, **[I]** = installer.
   **[W]** (the installer's sshd accepts root **with the password set at 2.3**, so
   push rather than pull): `rsync -a /home/daniel/repos/nixos/ root@10.8.8.140:/tmp/repo/` — keep
   `.git`: a plain-path flake includes untracked files (the hide-untracked trap is
@@ -487,17 +522,20 @@ iDRAC virtual-media host, the initrd-unlock client, and the shell for all of Pha
   `github.com/Daniel-W-Innes/nixos` (make sure it's pushed up to date **before**
   2.2). After cutover the normal flow resumes unchanged — same IP, forgejo data
   lifted with `/var/lib/forgejo`.
-- [ ] **2.6** Install: `nixos-install --flake /tmp/repo#melon --root-passwd` (**not**
-  `--no-root-passwd` — that leaves `root:!:` in `/etc/shadow` and rescue's
-  `systemd-sulogin-shell` exits "root account is locked"; the password set here is
-  what 2.7's rescue console asks for). `/tmp` is the installer's tmpfs — it dies at
+- [x] **2.6** Install: `nixos-install --flake /tmp/repo#melon` — **no password
+  flag**: the 26.05 script's default is to prompt for the root password, and the
+  only flag that exists is the negative `--no-root-password`/`--no-root-passwd`
+  (there is no `--root-passwd`; verified live 2026-12-28). Do **not** use the
+  negative flag — it leaves `root:!:` in `/etc/shadow` and rescue's
+  `systemd-sulogin-shell` exits "root account is locked". The password set at the
+  prompt is what 2.7's rescue console asks for. `/tmp` is the installer's tmpfs — it dies at
   reboot, so park the repo on the new root now:
   `mkdir -p /mnt/home/daniel && cp -a /tmp/repo /mnt/home/daniel/repos/nixos` then
   `nixos-enter --root /mnt -c 'chown -R daniel:users /home/daniel/repos'`
   (the installer's own `/etc/passwd` has no `daniel` — plain `chown` fails;
   nixos-enter resolves names against the target).
   **Verify**: completes; bootloader on the new ESP; repo present on `/mnt`. *Rollback: reboot → TrueNAS.*
-- [ ] **2.7** First boot: **one-time boot override** (F11 or iDRAC) to the new drive
+- [x] **2.7** First boot: **one-time boot override** (F11 or iDRAC) to the new drive
   before rebooting out of the installer — the *persistent* firmware boot order stays
   on the TrueNAS drive, which is exactly what makes rollback a plain reboot. Unlock
   from the workstation over initrd ssh (accept the fingerprint once), then boot into
@@ -510,7 +548,7 @@ iDRAC virtual-media host, the initrd-unlock client, and the shell for all of Pha
   then `ip addr` → `10.8.8.140`.
   **Verify**: boot OK; address is `10.8.8.140`.
   *Rollback: power off → boot TrueNAS (persistent order) → start VM by hand.*
-- [ ] **2.8** Import the pool + baseline snapshots (all in rescue):
+- [x] **2.8** Import the pool + baseline snapshots (all in rescue):
   ```bash
   zpool import                       # LISTS only — verify the guid matches the 0.1
                                      # record and all four member disks are present;
@@ -526,7 +564,7 @@ iDRAC virtual-media host, the initrd-unlock client, and the shell for all of Pha
   inherited `true` on `main`. The snapshot was taken first, so 2.9/2.10 may proceed
   while the scrub runs in the background — **accepted risk** (see above); GATE 2
   still requires it clean.
-- [ ] **2.9** Remap datasets (**no renames during cutover** — keeps rollback simple).
+- [x] **2.9** Remap datasets (**no renames during cutover** — keeps rollback simple).
   ACL change — **test on clones first**, all three datasets (a clone does not
   auto-mount; give each a dedicated mountpoint):
   ```bash
@@ -792,10 +830,10 @@ Owner: `both`.
 | VM disk is a zvol **or** a raw file (`vm.device.query` is ground truth) | 2.10 covers both |
 | `zpool import` with no args only *lists* pools | 2.8 imports with `zpool import -N main` |
 | Installer sshd enables root login but `PermitEmptyPasswords` stays default `no` | 2.3 sets a root password before the 2.5 push |
-| `--no-root-passwd` leaves `root:!:` — rescue's sulogin exits "root account is locked" | 2.6 uses `--root-passwd`; that password unlocks 2.7's rescue console |
+| `--no-root-password` leaves `root:!:` — rescue's sulogin exits "root account is locked"; there is **no** `--root-passwd` flag in 26.05 (the default prompts for the password) | 2.6 runs with no password flag; the prompted password unlocks 2.7's rescue console |
 | rsync anchored excludes match relative to the **transfer root** | `/lib/swapfile` for the `var/` copy, `/daniel/repos` for the `home/` copy |
 | `zfs set mountpoint` auto-mounts an unmounted dataset (`canmount=on`); `zfs clone` does not auto-mount | 2.9 has no explicit `zfs mount`; clones get dedicated mountpoints |
-| initrd-ssh asserts `hostKeys != []` (unless `ignoreEmptyHostKeys`); key files go through `boot.initrd.secrets`; systemd-boot supports initrd secrets → the initrdSecrets script appends them at **bootloader-install time** (the script embeds the literal source path — verified: the disk-image VM fails with `cp: cannot stat '/etc/melon-bare'`) | 1.5 sets `hostKeys = [ /etc/melon-bare ]`; the key must exist on every machine that **installs the bootloader** (installer 2.6; melon for every switch — 1.4/2.5), 0644 so non-root builders can read it too; the vm-test harness disables initrd-ssh (`tests/vm-test-module.nix`) — its guest installs the bootloader without the file |
+| initrd-ssh asserts `hostKeys != []` (unless `ignoreEmptyHostKeys`); key files go through `boot.initrd.secrets`; systemd-boot supports initrd secrets → the initrdSecrets script appends them at **bootloader-install time** (the script embeds the literal source path — verified: the disk-image VM fails with `cp: cannot stat '/etc/melon-bare'`) | 1.5 sets `hostKeys = [ /etc/melon-bare ]`; the key must exist on every machine that **installs the bootloader** (installer 2.6; melon for every switch — 1.4/2.5), 0644 so non-root builders can read it too; the vm-test harness disables initrd-ssh (`tests/vm-test-module.nix`) — its guest installs the bootloader without the file. Upstream quirk (verified live 2.6): `initrdKeyPath` drops the basename's first character (store-hash hack), so the key rides as `/etc/ssh/elon-bare` in the initrd, and the appended secrets cpio is zstd-compressed — grep on the ESP initrd finds neither the name nor the content |
 | zfstools prunes only its own `zfs-auto-snap_*` prefix; TrueNAS `auto-*` snapshots never expire on NixOS | 3.8 destroys them post-retention |
 | Melon's `/boot` is `fmask=0077,dmask=0077` (root-only) but the initrd is also a world-readable **store path** | the initrd key-exposure analysis holds regardless of ESP perms |
 
