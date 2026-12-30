@@ -949,6 +949,11 @@
           # saturates the arr API whenever a queue is large — the 2026-11-02
           # lidarr loading-screen outage (docs/reports/2026-11-02-lidarr-loading-screen.md).
           scrape_interval = "5m";
+          # The interval fix left the global 10s timeout in place: one slow lidarr
+          # collection (a single /api/v1/queue page took 12s+ during 2026-12-30
+          # post-migration DB lock contention) times out and shows up=0 though the
+          # exporter is healthy. 60s is plenty at this cadence.
+          scrape_timeout = "60s";
           static_configs = [
             {
               targets = [

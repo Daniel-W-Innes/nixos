@@ -1,0 +1,127 @@
+# Melon cutover — mixed-cluster state corruption in container databases (recovered 2026-12-30)
+
+**Open** (for the repo follow-ups at the end). Opened 2026-12-30. Recovery applied
+2026-12-29/30; the data plane is fully recovered — this issue tracks the class, the
+recovery playbook, and the remaining repo-level fixes.
+
+### Problem
+
+The 2.10 state lift rsynced `/var` from a crash-consistent zvol snapshot into
+directories on the new host where **first-boot container starts had already run
+initdb** (fresh empty bind mounts). The rsync merged the VM's files into the fresh
+clusters: the result was **mixed clusters** — VM data files (heaps, toast, data)
+under fresh `pg_control`/catalog files. The signature that identified it:
+`pg_current_xact_id()` in the low thousands while data tuples referenced VM-era
+xids (e.g. bookorbit's ~255k, forgejo's would have been millions).
+
+Per-service outcomes:
+
+- **forgejo** — migrations failed with `type "action_run" already exists` (orphan
+  composite type, table missing); 123 tables were an *empty* fresh-initdb schema
+  while the real data sat unused in the same dir. Recovered by swapping the whole
+  pgdata for the snapshot's copy.
+- **bookorbit** — same mixed state plus crash-consistent damage in the live copy:
+  missing `pg_subtrans` segments (`could not access status of transaction`),
+  `xlog flush request … not satisfied` (data-page LSNs beyond the partially-copied
+  WAL), `pg_attribute` holes (14 columns of `book_metadata` missing), a missing
+  toast chain. Recovered by swapping the whole pgdata for the snapshot's copy
+  (which had been shut down cleanly — `pg_controldata` said `shut down`,
+  NextXID 265771, and every table read clean).
+- **audiomuse** — its snapshot cluster was crash-consistent (not clean) with a
+  truncated WAL, so the swap wasn't viable; rebuilt instead (see Fix).
+- **arr apps** — API keys regenerated mid-recovery made the migrated `config.xml`
+  keys look invalid ("unexplained" 401s). The migrated keys were valid all along;
+  restoring them from `/mnt/melon-old/…/config.xml` fixed every consumer. **No
+  agenix rekey was ever needed.**
+- **podman/nft/DNS** — the storage nuke's blast radius: stale netavark DNAT
+  shadow rules (first-match in the chain), a pre-nuke aardvark-dns that didn't
+  know the recreated networks, orphan bridges, and the uid-shift ownership storm
+  (see below).
+
+### Fix
+
+- **Swap-from-snapshot** (forgejo, bookorbit): stop the container, move the live
+  pgdata aside, `cp -a` the snapshot's pgdata into place, chown to the image's
+  postgres uid, start. Verify `pg_controldata` (`shut down`, plausible NextXID)
+  **before** choosing this path — it only works for cleanly-shutdown clusters.
+  After the swap, let the app's own migrations run over the real data
+  (bookorbit's `book_files` FK migration then passed with zero orphans — the
+  "orphan rows" were artifacts of the mixed cluster).
+- **Audiomuse rebuild** (crash-consistent source): export every live table via
+  `COPY (SELECT * FROM t) TO STDOUT CSV` (bypasses pg_dump's dependency
+  resolution, which fails on corrupted catalogs), create a fresh DB, rebuild the
+  lost tables via **relfilenode surgery** (create the table with the exact old
+  schema from `pg_attribute` of the dead relid, `UPDATE pg_class SET relfilenode
+  = <old file>`, `REINDEX`), re-import the CSVs, swap DB names.
+- **Catalog surgery toolkit** (worked when needed): direct `DELETE`/`UPDATE` on
+  pg_class/pg_type/pg_index/pg_depend/pg_constraint by dead oid (DDL like
+  `DROP TYPE` fails with `cache lookup failed` on corrupted dependency graphs;
+  DML works); reconstructing missing `pg_attribute` rows by copying storage
+  flags from a same-typed column; `REINDEX` of a system-catalog index to clear
+  stale unique-index entries (works where the heap itself is consistent).
+- **Stale-xmax markers** (crash-consistent heap files): tuples whose `xmax` is a
+  VM-era xid treated as in-progress forever make UPDATE/VACUUM/REINDEX hang with
+  `WARNING: concurrent delete in progress`. Workaround: **COPY round-trip** —
+  `\copy` the table out (SELECTs read fine), drop/recreate, `\copy` back.
+- **Missing pg_subtrans segments** (`could not access status of transaction`):
+  zero-fill the missing segment files (`dd if=/dev/zero bs=262144`, chown to the
+  image's postgres uid) — zero = "no subtransaction record", resolved via the
+  top-level xid. Segment numbering covers 65536 xids per file; compute from the
+  failing xid, don't trust a fresh cluster's low `pg_current_xact_id()`.
+- **Partial-WAL flush errors** (`xlog flush request … not satisfied`): the rsync
+  exit-23 partial transfer left data pages with LSNs beyond the copied WAL.
+  `pg_resetwal -f` (run **as the image's postgres uid**) resets the WAL.
+- **Stale netavark DNAT shadow rules**: old-generation rules sit *first* in the
+  nft chain and shadow the fresh ones (published ports connect to dead IPs).
+  Delete by handle (`nft -a list table inet netavark`, then
+  `nft delete rule inet netavark <chain> handle N`).
+- **Aardvark-dns**: a single global process serves all networks; one that
+  predates a network recreation won't listen on the new bridge (ECONNREFUSED on
+  container DNS). Fix `/run/containers/networks/aardvark-dns/<net>` (first line =
+  nameserver IP; drop zombie container lines) and `kill` the aardvark pid —
+  podman respawns it with the corrected config.
+- **Zombie backends**: `timeout` kills the *client*, not the postgres backend —
+  blocked statements keep their locks and queue up forever. Always
+  `pg_terminate_backend` the `query LIKE …` matches, not just the client.
+- **arr keys**: see `docs/issues/` — the migrated config.xml keys were correct;
+  restore from `/mnt/melon-old` rather than regenerating.
+
+### Remaining follow-ups (repo-level)
+
+- [ ] **Pin the module uids in the flake** to the current live values — deleting
+  `calibre.nix` (1.5) changed the user set, which shifted auto-allocated static
+  uids under the rsynced state (the ownership storm: jellyfin/immich/navidrome/
+  postgres/caches). `uid-map` only pins module-pinned uids; anything that isn't
+  explicitly pinned will shift again on the next user-set change.
+- [ ] **Transmission boot-ordering** — `transmission.service` dependency-fails
+  at boot while `vpn-confinement-netns@pia` builds; add the ordering so it
+  retries/waits instead of failing.
+- [ ] **Deploy `scrape_timeout = "60s"`** on the exportarr job
+  (`generic/server/visibility.nix`, working tree) — lidarr's exporter shows
+  `up=0` on the 10 s timeout until it lands.
+- [ ] Cleanup (after the user is comfortable): `/root/audiomuse-recovery-backup`,
+  `/root/forgejo-recovery`, `/var/lib/forgejo/postgres.fresh-empty`,
+  `/var/lib/bookorbit/postgres/pgdata.mixed`,
+  `/var/lib/bookorbit/pgdata.backup-20261230`, and the
+  `audiomusedb_corrupt` database in audiomuse-postgres.
+- [ ] Post-incident report under `docs/reports/` (this issue is the tracking
+  entry; the report should carry the full timeline).
+
+### Verification
+
+- forgejo: VM data (2 repos), migrations clean, `forgejo-dump` produces a good
+  tarball, runner Declare 200s.
+- bookorbit: VM data (4180 metadata rows), migrations complete, "Nest
+  application successfully started", published port answering.
+- audiomuse: score 68,808 / playlist 1,175 / app_config 356 rows recovered;
+  embeddings, chromaprint, ivf_dir re-imported; all startup indexes loaded;
+  `/api/health` 200.
+- arr: all four apps authenticate with the migrated keys; three exportarr
+  targets green (lidarr's pending the timeout deploy); `systemctl --failed` is
+  empty except pia-port-forward (issue 20).
+
+### References
+
+- `docs/melon-bare-metal-plan.md` (execution log, 2.12 recovery entry)
+- `docs/issues/20-pia-port-forward-san-mismatch.md`
+- `docs/debug/prometheus.md`, `docs/debug/lidarr.md`, `docs/debug/transmission.md`

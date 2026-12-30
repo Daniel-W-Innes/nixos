@@ -1,7 +1,10 @@
 # Melon bare-metal migration — actionable plan
 
-Status: **In progress** — cutover executed 2026-12-28/29; 2.1–2.9 complete (see
-"Cutover execution log" below), currently at 2.10. Research complete 2026-12-20;
+Status: **In progress** — cutover executed 2026-12-28/29, service recovery completed
+2026-12-30 (see "Cutover execution log"); 2.1–2.12 done (pia-port-forward excepted —
+pre-existing, issue 20). ⛔ **GATE 2.12 sign-off pending** — it starts the I8
+retention clock (I8 decided 2026-12-30: minimum 2 weeks from sign-off; a serious
+post-migration incident resets the clock). Research complete 2026-12-20;
 adversarial reviews #1, #2 and the GPT review applied. Checkboxes track progress.
 Supersedes `docs/persistence-plan.md` (local ZFS datasets replace NFS-to-pumpkin).
 
@@ -72,7 +75,7 @@ close its concrete gaps.
 | I5 | Melon VM root **LUKS passphrase** | Phase 2.10 |
 | I6 | ✓ UPS attached to the box? which TrueNAS snapshot/scrub schedules to keep? | Phase 0 |
 | I7 | ✓ radish = UDM Pro Max hardware (not on pumpkin) — unaffected; **unpoller stays in the flake** | Phase 1.6 |
-| I8 | Rollback retention for the TrueNAS boot drive + VM zvol: **user decision before GATE 2**; suggest ≥ 2 weeks measured **from GATE 2.12 sign-off** (that is the retention clock's starting event); also decide whether a serious post-migration incident resets the clock | GATE 2 |
+| I8 | ✓ **Decided 2026-12-30**: rollback retention for the TrueNAS boot drive + VM zvol = **minimum 2 weeks from the GATE 2.12 sign-off** (clock not started — sign-off still pending); a serious post-migration incident **resets the clock**; the user re-confirms before any 3.4/3.6/3.8 step runs | GATE 2 |
 | I9 | ✓ Keep: Personal datasets (Home/Documents/Pictures/Video/Music/Distribution/ISOs/Shares), ArchiveBox, HA backup; **no deletion at all** — decommissioned-app data stays for future Borg backup | Phase 3 |
 | I10 | ✓ Boot unlock = **`boot.initrd.network.ssh`** (unlock from the workstation over SSH, user's choice 2026-12-20; config added in 1.5) | Phase 2.4 |
 
@@ -191,8 +194,38 @@ UPS: mode MASTER, no driver configured (presumably nothing wired).
   matches found"). Manifests live in `/root/migration-scratch/`.
   `/mnt/immich`'s owner displays as `systemd-oom` (fresh-install uid 979)
   until 2.10's uid-map re-pins it at the 2.11 activation — expected.
-- **2.10 (in progress)** — pending the zvol LUKS open (I5), the four rsyncs,
-  and the dry-run verify.
+- **2.10** — the first `/var` rsync failed on `/var/empty` (exit 23): NixOS
+  activation makes it immutable (`+i` — `activation-script.nix`), and immutable
+  inodes reject time-setting even for root. Fixed via `chattr -i` + incremental
+  re-run + `chattr +i` (the follow-up dry-run no longer lists it). All four
+  rsyncs + verify green — dry-runs show only live-system drift (2.11 followed
+  immediately): no diffs under forgejo/prometheus/loki/influxdb/traefik/
+  uptime-kuma; uid-map present; 990:987 reads /mnt/media; B3 git gate passed.
+- **2.11** — per plan. Post-boot `systemctl --failed` is not empty:
+  init-bookorbit-network, lidarr-search-drip, pia-port-forward, podman-mixarr,
+  prometheus — carried into 2.12. The multi-path `findmnt -t zfs /mnt/media
+  /mnt/references /mnt/immich` verify form returns nothing (findmnt takes one
+  path per call); single-path checks all green.
+- **2.12 recovery (2026-12-29/30)** — the failed units traced to a systemic
+  corruption class: first-boot initdbs had run in the rsync *target* dirs before
+  the lift, so the state rsync produced **mixed clusters** (VM data files +
+  fresh catalog/pg_control files). Fix per service: forgejo + bookorbit recovered
+  by swapping the container's whole pgdata dir for the snapshot's clean-shutdown
+  copy (`cp -a /mnt/melon-old/var/lib/<svc>/postgres…` — the VM had stopped both
+  postgres clusters cleanly; the snapshots' `pg_controldata` confirmed
+  `shut down` + real NextXIDs). Audiomuse rebuilt instead (fresh DB + relfilenode
+  surgery for the recovered heap files + CSV re-import of every live table; the
+  snapshot's WAL was truncated for that cluster). Supporting fixes: stale
+  netavark DNAT shadow rules (old-generation IPs first in the chain) deleted by
+  nft handle; the pre-nuke aardvark-dns respawned and its bookorbit-net
+  nameserver line corrected; missing pg_subtrans segments zero-filled; snapshot-era
+  xmax markers (UPDATE/REINDEX hang forever) bypassed via COPY round-trip; arr
+  API keys restored from the migrated config.xml (the rsync'd keys were valid all
+  along — no agenix rekey needed); podman storage, the uid-shift ownership storm,
+  loki/prometheus WALs, mixarr, and the stale bridge/DNAT damage recovered in the
+  same pass. Full write-up: `docs/issues/19-melon-cutover-mixed-cluster-corruption.md`.
+  Outstanding: pia-port-forward (issue 20), transmission boot-ordering + uid pins
+  (issue 19 follow-ups), the `scrape_timeout` deploy, and the Phase-3 items.
 
 ## Global rules (never violate)
 
@@ -406,7 +439,8 @@ Owner: `both`.
     the rest of gid 987.
   **Verify**: `nix flake check` + `nixos-rebuild build` (build only).
 - [x] **1.6** User: physically install the new OS drive (leave it unassigned in TrueNAS). Verified 2026-12-27: detected as `sdf` (serial Z1X5Q6YB), unassigned, clean, 30°C. **2026-12-28 addendum**: `sdf` currently carries a single leftover Linux-filesystem partition (1.8T) — expected, 2.4's `mklabel gpt` destroys it; the serial match is the guard.
-- [ ] **1.7** Pre-cutover checks & inputs (owner: `user`; all before Phase 2):
+- [x] **1.7** Pre-cutover checks & inputs (owner: `user`; all before Phase 2):
+  Completed pre-cutover 2026-12-28 (all sub-items below ✓-verified in-line).
   - **Boot mode** — ✓ already verified live (2026-12-28): TrueNAS boots **UEFI**
     (`/sys/firmware/efi` present) and the boot drive `sdc` has both a bios_grub
     partition and an ESP, so the rollback path is UEFI. Remaining user record: the
@@ -636,7 +670,7 @@ iDRAC virtual-media host, the initrd-unlock client, and the shell for all of Pha
   the dynamic uids don't exist on this system yet). Consumer set (review-verified,
   all gid 987): transmission 70:987 (`group = "media"` in arr.nix is load-bearing),
   navidrome/jellyfin/arr stack, immich 979:987, bookorbit 990:987.
-- [ ] **2.10** Lift the VM state (zvol confirmed in recon). **The zvol is partitioned**
+- [x] **2.10** Lift the VM state (zvol confirmed in recon). **The zvol is partitioned**
   — the LUKS header is on partition 2, not offset 0:
   ```bash
   cryptsetup luksOpen /dev/zvol/main/Storage/VMs/Melon-d6vpjk-part2 melon-old  # passphrase (I5)
@@ -671,7 +705,7 @@ iDRAC virtual-media host, the initrd-unlock client, and the shell for all of Pha
   ls /mnt/media` reads data; `git -C /home/daniel/repos/nixos log -1 --oneline` shows
   the cutover commit and `git status` the expected uncommitted edits (the parked
   repo survived — B3 gate).
-- [ ] **2.11** Enable auto-import + clean reboot: uncomment
+- [x] **2.11** Enable auto-import + clean reboot: uncomment
   `boot.zfs.extraPools = [ "main" ]` in `~/repos/nixos`, then
   `nixos-rebuild switch --flake ~/repos/nixos#melon` and `reboot` (normal boot;
   unlock from the workstation ssh prompt — same fingerprint as before).
@@ -682,7 +716,13 @@ iDRAC virtual-media host, the initrd-unlock client, and the shell for all of Pha
   `findmnt -t zfs /mnt/media /mnt/references /mnt/immich` all report; `systemctl
   --failed` empty.
   ⛔ **GATE 2**: user confirms the box is stable before decommissioning begins.
-- [ ] **2.12** Service verification checklist (sign-off):
+- [x] **2.12** Service verification checklist (sign-off):
+  Verified 2026-12-30 after the recovery pass (see execution log). Exception:
+  `pia-port-forward` — pre-existing SAN mismatch on the tunnel gateway's :19999
+  cert, predates the cutover (issue 20). `lidarr-search-drip`'s 12:17 run failed
+  with exit 28 (timeout against slow lidarr queue pages, not auth) — next run
+  should pass; lidarr's exportarr target shows `up=0` until the
+  `scrape_timeout = "60s"` working-tree edit is deployed.
   - `systemctl --failed` empty; ssh/fail2ban/avahi/node+process exporters up
   - Prometheus: all melon targets up; Loki receives from onion's Alloy; Grafana renders
   - traefik: forgejo, searx, immich, arr UIs answer on internal names
