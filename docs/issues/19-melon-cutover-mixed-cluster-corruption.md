@@ -37,6 +37,13 @@ Per-service outcomes:
   shadow rules (first-match in the chain), a pre-nuke aardvark-dns that didn't
   know the recreated networks, orphan bridges, and the uid-shift ownership storm
   (see below).
+- **native postgres (immich + dawarich)** — the fourth member, discovered
+  2026-12-30 when immich-server's startup migration introspection died on
+  `pg_rewrite` **TOAST corruption** (`pg_toast_2618`, `unexpected chunk size 618
+  (expected 1996)`) — even `DROP VIEW` failed reading the torn rule. Recovered by
+  the same whole-pgdata swap from the clean-shutdown VM copy. Full write-up:
+  `docs/reports/2026-12-30-immich-pg-rewrite-toast-corruption.md`; follow-ups in
+  `docs/issues/21-immich-pg-rewrite-toast-corruption.md`.
 
 ### Fix
 

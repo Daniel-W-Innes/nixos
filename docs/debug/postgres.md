@@ -1,0 +1,61 @@
+# Postgres specifics that decode symptoms
+
+- **Two kinds of postgres on melon**: the **native cluster** (`postgresql.service`,
+  PostgreSQL 17.12, data dir `/var/lib/postgresql/17`, perms 0700 postgres; DBs:
+  `immich`, `dawarich`, `postgres`) and the **container clusters**
+  (`podman-forgejo-db`, `podman-bookorbit-db`, `podman-audiomuse-postgres`,
+  `podman-uptime-kuma-mariadb` is mariadb). Container postgres symptoms route
+  through `docs/debug/forgejo.md`/`docs/debug/audiomuse.md`; this file covers the
+  native cluster and the cross-cutting corruption class.
+- **The mixed-cluster corruption class** (`docs/issues/19-…`, `docs/issues/21-…`):
+  the 2.10 state lift rsynced `/var` into directories where first-boot initdb had
+  already run → merged catalogs: VM data files under fresh `pg_control`/catalog
+  state. Signatures: `pg_current_xact_id()` tiny while tuples reference VM-era
+  xids; missing `pg_subtrans` segments; `xlog flush request … not satisfied`;
+  **`unexpected chunk size N (expected M) … in pg_toast_<oid>`** (torn TOAST);
+  deparse errors on views (`column X of relation <view> does not exist`,
+  `pg_get_serial_sequence`, ruleutils.c). `pg_toast_2618` = **`pg_rewrite`'s
+  toast** (OID 2618 — view rule definitions) — a `DROP VIEW` that dies with a
+  toast error means the catalog itself is corrupt, not the view's SQL.
+- **Decisive checks (cheapest first):** ① `journalctl -u <app> -u postgresql -n 50`
+  — the app's failing SQL + the postgres `ERROR`/`STATEMENT` pair. ②
+  `su postgres -s /bin/sh -c "psql -d <db> -c '<probe>'"` (needs root — fold into
+  a `/tmp` script the user runs with one sudo, per `docs/debug.md` §Workflow
+  rules): `SELECT extname, extversion FROM pg_extension;`,
+  `SELECT pg_get_viewdef('<view>'::regclass, true)` (the deparse path immich's
+  migrations exercise), `SELECT 2618::regclass` (expect `pg_rewrite`). ③
+  `pg_controldata <datadir>` — `cluster state: shut down` + a real checkpoint is
+  what makes a candidate copy swappable (checkpoint `5/1D7025A0` = the VM copy
+  used 2026-12-30). ④ Immich-specific: `ss -tln | grep 2283` (port only binds
+  after migrations pass), telemetry targets `up{job="immich"}` (8081/8082),
+  kuma `monitor_status{monitor_name="Immich"}` (URL
+  `https://immich.lc.brotherwolf.ca/api/server/ping`).
+- **The crash-loop signature**: immich migrations fail → microservices worker
+  exits 1 → systemd restarts every ~9 s (`Restart=on-failure`, `RestartSec=3`);
+  `NRestarts` climbs ~7/min and the port never binds. The unit self-heals the
+  moment the underlying DB is fixed — no manual restart needed.
+- **The swap pattern (the fix that works)**: stop the app units, stop postgres,
+  `mv /var/lib/postgresql/17 /var/lib/postgresql/17.mixed-<date>` (preserve,
+  never delete), `cp -a /mnt/melon-old/var/lib/postgresql/17 /var/lib/postgresql/`,
+  chown `postgres:postgres`, start postgres, verify (extversions + deparse),
+  start the apps. **Cost: every DB in the native cluster rolls back to the VM
+  shutdown** (Dec 28 15:41 EST) — state the rollback window explicitly before
+  running it. The 2026-12-30 script: `/tmp/immich-fix-a.sh` on melon.
+- **Surgical alternative** (untried, kept for small corruptions): `DELETE FROM
+  pg_rewrite WHERE ev_class = '<view>'::regclass;` then `DROP VIEW` + recreate —
+  a plain DELETE never reads the toast value, so it skips the corruption; but
+  more torn chunks elsewhere means whack-a-mole, so the swap is the fallback.
+- **Loki WAL / alloy drop signature**: alloy `level=error "final error sending
+  batch, no retries left, dropping data" … status=500 … create new segment file:
+  open wal/00000001: no such file or directory` = loki's `wal/` dir is missing
+  (the 2026-12-29 recovery pass renamed it `wal.broken-*`). Fix: `mkdir -p
+  /var/lib/loki/wal && chown -R loki:loki /var/lib/loki && systemctl restart
+  loki`; ingestion resumes on alloy's next flush (~5–7 min cadence). Verify with
+  `loki_distributor_bytes_received_total` — the Loki 2 name
+  `…lines_received_total` does not exist in Loki 3 and silently reads as "no
+  ingestion" (learned the hard way 2026-12-30).
+- **Not this:** collation-version warnings (`database "immich" has a collation
+  version mismatch` — known noise, `docs/debug/known-noise.md`); `FATAL:
+  connection to client lost` (crash-looping clients); the postgresql-setup
+  `ExecStartPost` vchord `ALTER EXTENSION UPDATE`/reindex runs at every postgres
+  start and is normal.

@@ -225,7 +225,29 @@ UPS: mode MASTER, no driver configured (presumably nothing wired).
   loki/prometheus WALs, mixarr, and the stale bridge/DNAT damage recovered in the
   same pass. Full write-up: `docs/issues/19-melon-cutover-mixed-cluster-corruption.md`.
   Outstanding: pia-port-forward (issue 20), transmission boot-ordering + uid pins
-  (issue 19 follow-ups), the `scrape_timeout` deploy, and the Phase-3 items.
+  (issue 19 follow-ups), and the Phase-3 items.
+- **Immich outage (2026-12-29 15:59 EST → 2026-12-30 15:22 EST)** — a fourth
+  member of the issue-19 class: immich-server crash-looped (~9 s cycle) on its
+  startup migration introspection (`PostgresError 42703: column "schema_name" of
+  relation "vchordrq_sampled_queries" does not exist`), traced to **TOAST
+  corruption in `pg_rewrite`** (`pg_toast_2618`, `unexpected chunk size 618
+  (expected 1996)` — even `DROP VIEW` dies reading the torn rule). The native
+  postgres cluster (`/var/lib/postgresql/17`: DBs immich 1.3 G + dawarich 26 M)
+  had never been checked by the recovery pass. Fixed by swapping the cluster for
+  the VM's clean-shutdown copy from `/mnt/melon-old` (the forgejo/bookorbit
+  pattern, `pg_controldata` verified `shut down` first); the corrupt cluster is
+  preserved as `/var/lib/postgresql/17.mixed-20261230`. Cost: immich + dawarich
+  DB state reset to VM shutdown (Dec 28 15:41 EST). Verified: :2283 ping 200,
+  NRestarts=0, telemetry 8081/8082 up, uptime-kuma monitor #7 green. (Note: the
+  live immich uid is **995**, not the 979 the 2.9 chown used — the uid-shift
+  storm; pinning is the open issue-19/21 follow-up. Full write-up:
+  `docs/reports/2026-12-30-immich-pg-rewrite-toast-corruption.md`.)
+- **Loki ingestion outage (2026-12-29 14:03 EST → 2026-12-30 15:05 EST)** — the
+  recovery pass had renamed loki's WAL dirs to `wal.broken-*` without recreating
+  `wal/`, so loki 500'd every push (`create new segment file: open wal/00000001:
+  no such file or directory`) and alloy dropped all journal batches. Recreated
+  `wal/` + chowned + restarted loki; ingestion verified 2026-12-30 15:20 EST.
+  `wal.broken-*` dirs are deletable leftovers.
 
 ## Global rules (never violate)
 
@@ -721,8 +743,13 @@ iDRAC virtual-media host, the initrd-unlock client, and the shell for all of Pha
   `pia-port-forward` — pre-existing SAN mismatch on the tunnel gateway's :19999
   cert, predates the cutover (issue 20). `lidarr-search-drip`'s 12:17 run failed
   with exit 28 (timeout against slow lidarr queue pages, not auth) — next run
-  should pass; lidarr's exportarr target shows `up=0` until the
-  `scrape_timeout = "60s"` working-tree edit is deployed.
+  should pass; lidarr's exportarr target shows `up=0`. The `scrape_timeout =
+  "60s"` edit deployed 2026-12-30 but is not sufficient: the queue is ~135 pages
+  and a full sweep takes ~10 min (2026-11-02 class, `docs/debug/lidarr.md`) — no
+  timeout can complete. Lidarr is otherwise healthy (7 lock errors/h vs 420+ in
+  the storm; ESTAB 61 vs 315; RSS 3.6G vs 16G) and draining its post-migration
+  import backlog; the target is expected to go green as the queue shrinks.
+  Carried as an exception like pia-port-forward.
   - `systemctl --failed` empty; ssh/fail2ban/avahi/node+process exporters up
   - Prometheus: all melon targets up; Loki receives from onion's Alloy; Grafana renders
   - traefik: forgejo, searx, immich, arr UIs answer on internal names
