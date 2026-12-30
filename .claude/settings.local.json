@@ -1,0 +1,25 @@
+{
+  "permissions": {
+    "allow": [
+      "WebFetch(domain:api.github.com)",
+      "WebFetch(domain:code.hyprland.org)",
+      "WebFetch(domain:hypr.land)",
+      "WebFetch(domain:archlinux.org)",
+      "mcp__mcp-grafana__query_loki_stats",
+      "mcp__mcp-grafana__list_prometheus_label_values",
+      "Bash(nix path-info *)",
+      "Bash(nix why-depends *)",
+      "WebFetch(domain:wiki.hypr.land)",
+      "mcp__mcp-grafana__get_dashboard_panel_queries",
+      "mcp__mcp-grafana__get_datasource",
+      "mcp__mcp-grafana__check_datasources_health",
+      "mcp__mcp-grafana__user_info",
+      "WebFetch(domain:blunderbase.org)",
+      "WebFetch(domain:packages.debian.org)",
+      "WebFetch(domain:pypi.org)",
+      "WebFetch(domain:aquantumofdonuts.github.io)",
+      "WebFetch(domain:wiki.archlinux.org)",
+      "Bash(nix search *)"
+    ]
+  }
+}
