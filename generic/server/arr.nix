@@ -379,7 +379,15 @@ in
     prowlarr = arrSettings;
     radarr = arrSettings;
     sonarr = arrSettings;
-    lidarr = arrSettings;
+    # Issue 17 (Lidarr#4293): a literal backslash in a torrent name makes
+    # OsPath.DetectPathKind classify the name as a Windows path, and the
+    # mixed-platform combine then aborts the entire transmission sync. Drop
+    # the bare-backslash heuristic (drive-letter + UNC detection remain).
+    lidarr = arrSettings // {
+      package = pkgs.lidarr.overrideAttrs (old: {
+        patches = (old.patches or [ ]) ++ [ ./lidarr-os-path.patch ];
+      });
+    };
     readarr = arrSettings;
     navidrome = {
       enable = true;

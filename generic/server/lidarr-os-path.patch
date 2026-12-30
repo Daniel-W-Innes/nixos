@@ -1,0 +1,47 @@
+diff --git a/src/NzbDrone.Common.Test/OsPathFixture.cs b/src/NzbDrone.Common.Test/OsPathFixture.cs
+index c31abef..2caa448 100644
+--- a/src/NzbDrone.Common.Test/OsPathFixture.cs
++++ b/src/NzbDrone.Common.Test/OsPathFixture.cs
+@@ -13,11 +13,13 @@ namespace NzbDrone.Common.Test
+         [TestCase(@"C:", OsPathKind.Windows)]
+         [TestCase(@"\\rooted\unc\path\", OsPathKind.Windows)]
+         [TestCase(@"\\rooted\unc\path", OsPathKind.Windows)]
+-        [TestCase(@"\relative\windows\path\", OsPathKind.Windows)]
+-        [TestCase(@"\relative\windows\path", OsPathKind.Windows)]
+-        [TestCase(@"relative\windows\path\", OsPathKind.Windows)]
+-        [TestCase(@"relative\windows\path", OsPathKind.Windows)]
+-        [TestCase(@"relative\", OsPathKind.Windows)]
++        // Linux: a bare backslash is a legal filename character and no longer implies
++        // a Windows path (drive-letter and UNC detection remain) — Lidarr#4293.
++        [TestCase(@"\relative\windows\path\", OsPathKind.Unknown)]
++        [TestCase(@"\relative\windows\path", OsPathKind.Unknown)]
++        [TestCase(@"relative\windows\path\", OsPathKind.Unknown)]
++        [TestCase(@"relative\windows\path", OsPathKind.Unknown)]
++        [TestCase(@"relative\", OsPathKind.Unknown)]
+         [TestCase(@"relative", OsPathKind.Unknown)]
+         [TestCase("/rooted/linux/path/", OsPathKind.Unix)]
+         [TestCase("/rooted/linux/path", OsPathKind.Unix)]
+@@ -156,6 +158,10 @@ namespace NzbDrone.Common.Test
+         [TestCase(@"/Test", @"sub/", @"/Test/sub/")]
+         [TestCase(@"/Test/", @"sub/test/", @"/Test/sub/test/")]
+         [TestCase(@"/Test/", @"/Test2/", @"/Test2/")]
++        // Lidarr#4293: an interior backslash (legal Linux filename char) must not
++        // classify the name as Windows and abort the combine; it mangles to
++        // '/' in the Unix result.
++        [TestCase(@"/Test", @"Ricky Skaggs - Waitin\' For The Sun (1981)", @"/Test/Ricky Skaggs - Waitin/' For The Sun (1981)")]
+         [TestCase(@"C:\Test", "", @"C:\Test")]
+         public void should_combine_path(string left, string right, string expectedResult)
+         {
+diff --git a/src/NzbDrone.Common/Disk/OsPath.cs b/src/NzbDrone.Common/Disk/OsPath.cs
+index f6f01fc..695c2de 100644
+--- a/src/NzbDrone.Common/Disk/OsPath.cs
++++ b/src/NzbDrone.Common/Disk/OsPath.cs
+@@ -44,7 +44,7 @@ namespace NzbDrone.Common.Disk
+                 return OsPathKind.Unix;
+             }
+ 
+-            if (HasWindowsDriveLetter(path) || path.Contains('\\'))
++            if (HasWindowsDriveLetter(path) || path.StartsWith(@"\\"))
+             {
+                 return OsPathKind.Windows;
+             }
