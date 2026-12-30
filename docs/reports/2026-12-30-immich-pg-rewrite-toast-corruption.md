@@ -4,7 +4,7 @@
 - **Impact:** immich unavailable from 2026-12-29 15:59 EST → 2026-12-30 15:22 EST (traefik 502s; uptime-kuma monitor #7 Failing every 60 s from 10:17 EST). Loki received no melon logs from ~14:45Z 2026-12-30 (and degraded earlier). No photo data lost — media lives on `/mnt/immich`; the DB rollback (see Recovery) lost ~24 h of metadata for immich and dawarich.
 - **Onset:** 2026-12-29 15:59:55 EST — immich-server restarted at 15:59:30 (recovery-window activity, trigger unjournaled) and its startup migration introspection hit the corruption; the previous run (17h18m from Dec 28 22:41) had passed because migrations were already applied.
 - **Recovery:** swapped the whole native cluster for the VM's clean-shutdown copy from `/mnt/melon-old` (the forgejo/bookorbit pattern from `docs/issues/done/19-…`), after `pg_controldata` verified `shut down`. Corrupt cluster preserved as `/var/lib/postgresql/17.mixed-20261230`. Immich came up ~5 s after postgres — no restart needed. Loki fixed separately (recreated missing `wal/`).
-- **Status:** resolved. Follow-ups tracked in `docs/issues/21-immich-pg-rewrite-toast-corruption.md`.
+- **Status:** resolved. Follow-ups tracked in `docs/issues/done/21-immich-pg-rewrite-toast-corruption.md` (all closed).
 - **Methodology:** four parallel lanes (Journal/Loki, Prometheus/traefik, config/state, local SSH state) per `docs/debug.md`, plus live verification. All times EST (UTC−5) unless noted.
 
 ## 1. Executive summary
@@ -15,7 +15,7 @@ This is the fourth member of the cutover's mixed-cluster corruption class (`docs
 
 The fix was the proven one: swap the whole cluster for the VM's clean-shutdown copy (`pg_controldata`: `shut down`, checkpoint 5/1D7025A0). Cost: `immich` and `dawarich` database state rolled back to the VM shutdown (Dec 28 15:22 EST — the copied cluster's mtime) — the corrupt-but-online window's writes are gone; photos on `/mnt/immich` were never at risk.
 
-The outage was silent to every alert except uptime-kuma: the `immich@file` traefik target has **no `healthCheck`**, so `traefik-backend-down` is structurally blind to it (`traefik_service_server_up` has no immich series at all). Follow-up: add a healthcheck (`docs/issues/21-…`).
+The outage was silent to every alert except uptime-kuma: the `immich@file` traefik target has **no `healthCheck`**, so `traefik-backend-down` is structurally blind to it (`traefik_service_server_up` has no immich series at all). Follow-up: `healthCheck` added 2026-12-30, pending commit + switch (`docs/issues/done/21-…`).
 
 **Second casualty found during diagnosis:** every Loki query in the first hour returned zero lines. Root cause: the 2026-12-29 recovery pass renamed loki's WAL dirs to `wal.broken-20261229-*` and the service never recreated `wal/`, so every alloy push 500'd (`create new segment file: open wal/00000001: no such file or directory`) and alloy dropped all batches — melon's observability was blind for ~25 h. Fixed 2026-12-30 15:04–15:05 EST by recreating `wal/` + chown + restart; ingestion verified 15:20 EST.
 
@@ -46,7 +46,7 @@ The outage was silent to every alert except uptime-kuma: the `immich@file` traef
 |---|-----------|-----|-------|
 | 1 | Mixed-cluster corruption in the **native** postgres cluster (the un-recovered fourth member of the issue-19 class): the `immich` DB's `pg_rewrite` toast value was torn (`pg_toast_2618`, chunk-size mismatch), so immich's startup migration introspection failed on `vchordrq_sampled_queries` and the server exited 1 before binding :2283 | Swap the whole cluster for the VM's clean-shutdown copy from `/mnt/melon-old` (verify `pg_controldata` = `shut down` first); preserve the corrupt copy as `17.mixed-20261230`; never delete | `/tmp/immich-fix-a.sh` on melon |
 | 2 | Loki's `wal/` dir was missing (recovery pass renamed it `wal.broken-*`), so every push 500'd and alloy dropped all journal batches — melon observability blind ~25 h | Recreate `wal/`, `chown -R loki:loki`, restart loki; verify via `loki_distributor_bytes_received_total` (the pre-3.x name `lines_received_total` no longer exists) | done 2026-12-30 15:05 |
-| 3 | `immich@file` traefik target has no `healthCheck` → `traefik_service_server_up` has no immich series → `traefik-backend-down` alert structurally blind; only uptime-kuma caught the outage | **Open:** add `healthCheck` to `generic/server/traefik-targets.nix` immich entry | `docs/issues/21-…` |
+| 3 | `immich@file` traefik target has no `healthCheck` → `traefik_service_server_up` has no immich series → `traefik-backend-down` alert structurally blind; only uptime-kuma caught the outage | **Done:** `healthCheck` (`/api/server/ping`, 10 s) added to the immich entry in `generic/server/traefik-targets.nix` 2026-12-30 — pending commit + switch | `docs/issues/done/21-…` |
 
 ### Ruled out
 
@@ -68,7 +68,7 @@ The outage was silent to every alert except uptime-kuma: the `immich@file` traef
 ## References
 
 - `docs/issues/done/19-melon-cutover-mixed-cluster-corruption.md` (the class + swap pattern)
-- `docs/issues/21-immich-pg-rewrite-toast-corruption.md` (follow-ups)
+- `docs/issues/done/21-immich-pg-rewrite-toast-corruption.md` (follow-ups, closed)
 - `docs/debug/postgres.md` (new decoder)
 - `docs/melon-bare-metal-plan.md` (execution log, 2.12 recovery entry)
-- `generic/server/traefik-targets.nix` (immich target, no healthcheck)
+- `generic/server/traefik-targets.nix` (immich target — healthcheck added 2026-12-30)

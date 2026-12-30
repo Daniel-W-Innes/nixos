@@ -47,7 +47,7 @@ Per-service outcomes:
   (expected 1996)`) — even `DROP VIEW` failed reading the torn rule. Recovered by
   the same whole-pgdata swap from the clean-shutdown VM copy. Full write-up:
   `docs/reports/2026-12-30-immich-pg-rewrite-toast-corruption.md`; follow-ups in
-  `docs/issues/21-immich-pg-rewrite-toast-corruption.md`.
+  `docs/issues/done/21-immich-pg-rewrite-toast-corruption.md`.
 
 ### Fix
 
@@ -133,7 +133,7 @@ Per-service outcomes:
   `generic/server/zfs.nix` (2026-12-30, working tree). Commit + switch before
   the next reboot: a reboot without the boot-time pool import drops the pool.
   (The immich/loki leftovers — `wal.broken-*`,
-  `/var/lib/postgresql/17.mixed-20261230` — are tracked in `docs/issues/21-…`.)
+  `/var/lib/postgresql/17.mixed-20261230` — are tracked in `docs/issues/done/21-…`.)
 
 ### Verification
 

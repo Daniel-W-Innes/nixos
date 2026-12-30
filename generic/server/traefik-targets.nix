@@ -123,6 +123,10 @@ in
   };
   immich = {
     inherit (config.services.immich) enable host port;
+    healthCheck = {
+      path = "/api/server/ping";
+      interval = "10s";
+    };
   };
   meilisearch =
     let

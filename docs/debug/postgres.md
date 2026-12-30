@@ -7,7 +7,7 @@
   `podman-uptime-kuma-mariadb` is mariadb). Container postgres symptoms route
   through `docs/debug/forgejo.md`/`docs/debug/audiomuse.md`; this file covers the
   native cluster and the cross-cutting corruption class.
-- **The mixed-cluster corruption class** (`docs/issues/done/19-…`, `docs/issues/21-…`):
+- **The mixed-cluster corruption class** (`docs/issues/done/19-…`, `docs/issues/done/21-…`):
   the 2.10 state lift rsynced `/var` into directories where first-boot initdb had
   already run → merged catalogs: VM data files under fresh `pg_control`/catalog
   state. Signatures: `pg_current_xact_id()` tiny while tuples reference VM-era
@@ -41,6 +41,11 @@
   start the apps. **Cost: every DB in the native cluster rolls back to the VM
   shutdown** (Dec 28 15:41 EST) — state the rollback window explicitly before
   running it. The 2026-12-30 script: `/tmp/immich-fix-a.sh` on melon.
+- **Post-recovery smoke-check** (do after any cutover/recovery that touches the
+  cluster — this class was invisible until a service happened to re-run
+  migrations): `pg_controldata` (`shut down`, real checkpoint) plus
+  `SELECT pg_get_viewdef('<view>'::regclass, true)` in **every** database, not
+  just the one that prompted the fix.
 - **Surgical alternative** (untried, kept for small corruptions): `DELETE FROM
   pg_rewrite WHERE ev_class = '<view>'::regclass;` then `DROP VIEW` + recreate —
   a plain DELETE never reads the toast value, so it skips the corruption; but
