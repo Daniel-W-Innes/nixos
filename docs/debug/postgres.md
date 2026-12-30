@@ -7,7 +7,7 @@
   `podman-uptime-kuma-mariadb` is mariadb). Container postgres symptoms route
   through `docs/debug/forgejo.md`/`docs/debug/audiomuse.md`; this file covers the
   native cluster and the cross-cutting corruption class.
-- **The mixed-cluster corruption class** (`docs/issues/19-…`, `docs/issues/21-…`):
+- **The mixed-cluster corruption class** (`docs/issues/done/19-…`, `docs/issues/21-…`):
   the 2.10 state lift rsynced `/var` into directories where first-boot initdb had
   already run → merged catalogs: VM data files under fresh `pg_control`/catalog
   state. Signatures: `pg_current_xact_id()` tiny while tuples reference VM-era

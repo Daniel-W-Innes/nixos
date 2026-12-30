@@ -223,7 +223,7 @@ UPS: mode MASTER, no driver configured (presumably nothing wired).
   API keys restored from the migrated config.xml (the rsync'd keys were valid all
   along — no agenix rekey needed); podman storage, the uid-shift ownership storm,
   loki/prometheus WALs, mixarr, and the stale bridge/DNAT damage recovered in the
-  same pass. Full write-up: `docs/issues/19-melon-cutover-mixed-cluster-corruption.md`.
+  same pass. Full write-up: `docs/issues/done/19-melon-cutover-mixed-cluster-corruption.md`.
   Outstanding: pia-port-forward (issue 20), transmission boot-ordering + uid pins
   (issue 19 follow-ups), and the Phase-3 items.
 - **Immich outage (2026-12-29 15:59 EST → 2026-12-30 15:22 EST)** — a fourth

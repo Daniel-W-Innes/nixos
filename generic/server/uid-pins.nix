@@ -10,7 +10,7 @@
   # sequential allocations under the rsynced state — the 2026-12-30
   # ownership storm after deleting calibre.nix (1.5), which moved
   # jellyfin/immich/navidrome/postgres/caches uids out from under their data
-  # (docs/issues/19-melon-cutover-mixed-cluster-corruption.md). These pins
+  # (docs/issues/done/19-melon-cutover-mixed-cluster-corruption.md). These pins
   # are the live /etc/passwd values post-recovery (2026-12-30), so the next
   # user-set change (or a fresh install without the uid-map) cannot move
   # anything. Keep them in sync with /etc/passwd when adding services.

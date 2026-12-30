@@ -42,6 +42,6 @@ batches ~25 h) was fixed in the same session.
 ### References
 
 - `docs/reports/2026-12-30-immich-pg-rewrite-toast-corruption.md`
-- `docs/issues/19-melon-cutover-mixed-cluster-corruption.md` (class + swap pattern)
+- `docs/issues/done/19-melon-cutover-mixed-cluster-corruption.md` (class + swap pattern)
 - `docs/debug/postgres.md` (decoder)
 - `docs/melon-bare-metal-plan.md` (execution log)

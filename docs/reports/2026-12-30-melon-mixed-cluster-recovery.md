@@ -4,7 +4,7 @@
 - **Impact:** forgejo and bookorbit failed their startup migrations and were down until their pgdata was swapped for the snapshot copy; audiomuse was rebuilt; assorted podman/network casualties; no service data lost (the VM zvol snapshot held clean-shutdown copies for forgejo/bookorbit)
 - **Onset:** first boot after cutover, 2026-12-28 19:02 EST — every container postgres that first-boot initdb'd before the state lift
 - **Recovery:** swap-from-snapshot for forgejo + bookorbit; relfilenode-surgery rebuild for audiomuse; nft/aardvark/podman cleanup; concluded ~2026-12-30 14:20 EST
-- **Status:** resolved. The class, playbook, and remaining repo-level fixes are tracked in `docs/issues/19-melon-cutover-mixed-cluster-corruption.md`; the follow-on immich + loki casualties have their own report (`docs/reports/2026-12-30-immich-pg-rewrite-toast-corruption.md`)
+- **Status:** resolved. The class, playbook, and remaining repo-level fixes are tracked in `docs/issues/done/19-melon-cutover-mixed-cluster-corruption.md`; the follow-on immich + loki casualties have their own report (`docs/reports/2026-12-30-immich-pg-rewrite-toast-corruption.md`)
 - **Methodology:** recovery executed 2026-12-29/30 (user at the helm, claude assisting); this report consolidates the timeline from the plan's execution log, issue 19, and the post-hoc observability reconstruction. All times EST (UTC−5) unless noted.
 
 ## 1. Executive summary
@@ -70,7 +70,7 @@ The follow-on discoveries (same corruption class in the native postgres cluster 
 
 ## References
 
-- `docs/issues/19-melon-cutover-mixed-cluster-corruption.md` (tracking entry + playbook)
+- `docs/issues/done/19-melon-cutover-mixed-cluster-corruption.md` (tracking entry + playbook)
 - `docs/reports/2026-12-30-immich-pg-rewrite-toast-corruption.md` (companion: native cluster + loki)
 - `docs/debug/postgres.md` (decoder)
 - `docs/melon-bare-metal-plan.md` (execution log)

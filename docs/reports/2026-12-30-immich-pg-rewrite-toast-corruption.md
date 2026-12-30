@@ -3,7 +3,7 @@
 - **Systems affected:** `immich-server.service` on melon (crash loop, ~9.3 s cycle, 28 h); the native postgres cluster `/var/lib/postgresql/17` (DBs `immich` 1.3 GB, `dawarich` 26 MB); second casualty found during diagnosis: `loki.service`/`alloy.service` (all journal ingestion from melon lost)
 - **Impact:** immich unavailable from 2026-12-29 15:59 EST → 2026-12-30 15:22 EST (traefik 502s; uptime-kuma monitor #7 Failing every 60 s from 10:17 EST). Loki received no melon logs from ~14:45Z 2026-12-30 (and degraded earlier). No photo data lost — media lives on `/mnt/immich`; the DB rollback (see Recovery) lost ~24 h of metadata for immich and dawarich.
 - **Onset:** 2026-12-29 15:59:55 EST — immich-server restarted at 15:59:30 (recovery-window activity, trigger unjournaled) and its startup migration introspection hit the corruption; the previous run (17h18m from Dec 28 22:41) had passed because migrations were already applied.
-- **Recovery:** swapped the whole native cluster for the VM's clean-shutdown copy from `/mnt/melon-old` (the forgejo/bookorbit pattern from `docs/issues/19-…`), after `pg_controldata` verified `shut down`. Corrupt cluster preserved as `/var/lib/postgresql/17.mixed-20261230`. Immich came up ~5 s after postgres — no restart needed. Loki fixed separately (recreated missing `wal/`).
+- **Recovery:** swapped the whole native cluster for the VM's clean-shutdown copy from `/mnt/melon-old` (the forgejo/bookorbit pattern from `docs/issues/done/19-…`), after `pg_controldata` verified `shut down`. Corrupt cluster preserved as `/var/lib/postgresql/17.mixed-20261230`. Immich came up ~5 s after postgres — no restart needed. Loki fixed separately (recreated missing `wal/`).
 - **Status:** resolved. Follow-ups tracked in `docs/issues/21-immich-pg-rewrite-toast-corruption.md`.
 - **Methodology:** four parallel lanes (Journal/Loki, Prometheus/traefik, config/state, local SSH state) per `docs/debug.md`, plus live verification. All times EST (UTC−5) unless noted.
 
@@ -11,7 +11,7 @@
 
 immich-server entered a systemd crash loop on 2026-12-29 15:59:55 EST: every startup ran immich 3.4.2's Drizzle migration introspection, which calls `pg_get_serial_sequence` over every relation in the `immich` database. On the relation `vchordrq_sampled_queries` (VectorChord's query-sampling view) it died with `PostgresError 42703: column "schema_name" of relation "vchordrq_sampled_queries" does not exist` (ruleutils.c). The view's rule definition in `pg_rewrite` was **torn**: the first repair attempt (`DROP VIEW` + recreate) failed with `unexpected chunk size 618 (expected 1996) in chunk 1 of 4 for toast value 18304 in pg_toast_2618` — `pg_toast_2618` is the TOAST table of **`pg_rewrite` (OID 2618)**, and even `DROP VIEW` reads the rule during its dependency scan.
 
-This is the fourth member of the cutover's mixed-cluster corruption class (`docs/issues/19-…`): the 2.10 state lift rsynced `/var` into directories where first-boot initdb had already run, merging VM data files with fresh catalog state. The three container postgres clusters (forgejo, bookorbit, audiomuse) were recovered in the 2026-12-29/30 pass; **the native `postgresql.service` cluster was never checked** — its immich database carried the same corruption, presenting not as missing tables but as an unreadable catalog toast value.
+This is the fourth member of the cutover's mixed-cluster corruption class (`docs/issues/done/19-…`): the 2.10 state lift rsynced `/var` into directories where first-boot initdb had already run, merging VM data files with fresh catalog state. The three container postgres clusters (forgejo, bookorbit, audiomuse) were recovered in the 2026-12-29/30 pass; **the native `postgresql.service` cluster was never checked** — its immich database carried the same corruption, presenting not as missing tables but as an unreadable catalog toast value.
 
 The fix was the proven one: swap the whole cluster for the VM's clean-shutdown copy (`pg_controldata`: `shut down`, checkpoint 5/1D7025A0). Cost: `immich` and `dawarich` database state rolled back to the VM shutdown (Dec 28 15:22 EST — the copied cluster's mtime) — the corrupt-but-online window's writes are gone; photos on `/mnt/immich` were never at risk.
 
@@ -67,7 +67,7 @@ The outage was silent to every alert except uptime-kuma: the `immich@file` traef
 
 ## References
 
-- `docs/issues/19-melon-cutover-mixed-cluster-corruption.md` (the class + swap pattern)
+- `docs/issues/done/19-melon-cutover-mixed-cluster-corruption.md` (the class + swap pattern)
 - `docs/issues/21-immich-pg-rewrite-toast-corruption.md` (follow-ups)
 - `docs/debug/postgres.md` (new decoder)
 - `docs/melon-bare-metal-plan.md` (execution log, 2.12 recovery entry)

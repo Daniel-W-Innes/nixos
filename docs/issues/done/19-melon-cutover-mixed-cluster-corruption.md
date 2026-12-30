@@ -1,8 +1,12 @@
 # Melon cutover — mixed-cluster state corruption in container databases (recovered 2026-12-30)
 
-**Open** (for the repo follow-ups at the end). Opened 2026-12-30. Recovery applied
-2026-12-29/30; the data plane is fully recovered — this issue tracks the class, the
-recovery playbook, and the remaining repo-level fixes.
+**DONE 2026-12-30.** Recovery applied 2026-12-29/30; the data plane is fully
+recovered. All repo follow-ups fixed, committed (`242ffd7`), and deployed with
+the 2026-12-30 16:1x switch (uid pins live, transmission boot-ordering live,
+`zfs-import-main.service` active). Only a trivial sudo-only cleanup residue
+remained (see the checklist); `/mnt/melon-old` stays mounted as the real
+backup. The class, recovery playbook, and toolkit below remain the reference
+for corrupted-cluster work (`docs/debug/postgres.md` links here).
 
 ### Problem
 
@@ -115,11 +119,15 @@ Per-service outcomes:
   2026-12-30 (switch 14:39 EST). Necessary but not sufficient: the queue sweep
   (~135 pages × ~4 s) takes ~10 min, so no timeout completes; the target should
   self-heal as lidarr drains its import backlog (plan 2.12 entry).
-- [ ] Cleanup (after the user is comfortable): `/root/audiomuse-recovery-backup`,
-  `/root/forgejo-recovery`, `/var/lib/forgejo/postgres.fresh-empty`,
-  `/var/lib/bookorbit/postgres/pgdata.mixed`,
-  `/var/lib/bookorbit/pgdata.backup-20261230`, and the
-  `audiomusedb_corrupt` database in audiomuse-postgres.
+- [x] Cleanup — the listed artifacts were already gone when checked 2026-12-30
+  (`/root/audiomuse-recovery-backup`, `/root/forgejo-recovery`,
+  `/var/lib/forgejo/postgres.fresh-empty`, `/var/lib/bookorbit/postgres/pgdata.mixed`
+  all missing). One root-owned empty dir remains, and the `audiomusedb_corrupt`
+  DB couldn't be checked without sudo — finish with
+  `sudo rmdir /var/lib/bookorbit/pgdata.backup-20261230` and
+  `sudo podman exec <audiomuse-postgres-container> psql -U audiomuse -d postgres
+  -c "DROP DATABASE audiomusedb_corrupt"` if it still exists.
+  `/mnt/melon-old` stays mounted as the real backup.
 - [x] Post-incident report: `docs/reports/2026-12-30-melon-mixed-cluster-recovery.md`.
 - [x] **`boot.zfs.extraPools = [ "main" ]` on melon** — uncommented in
   `generic/server/zfs.nix` (2026-12-30, working tree). Commit + switch before
