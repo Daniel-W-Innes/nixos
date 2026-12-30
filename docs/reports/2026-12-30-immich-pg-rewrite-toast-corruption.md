@@ -13,7 +13,7 @@ immich-server entered a systemd crash loop on 2026-12-29 15:59:55 EST: every sta
 
 This is the fourth member of the cutover's mixed-cluster corruption class (`docs/issues/19-…`): the 2.10 state lift rsynced `/var` into directories where first-boot initdb had already run, merging VM data files with fresh catalog state. The three container postgres clusters (forgejo, bookorbit, audiomuse) were recovered in the 2026-12-29/30 pass; **the native `postgresql.service` cluster was never checked** — its immich database carried the same corruption, presenting not as missing tables but as an unreadable catalog toast value.
 
-The fix was the proven one: swap the whole cluster for the VM's clean-shutdown copy (`pg_controldata`: `shut down`, checkpoint 5/1D7025A0). Cost: `immich` and `dawarich` database state rolled back to the VM shutdown (Dec 28 15:41 EST) — the corrupt-but-online window's writes are gone; photos on `/mnt/immich` were never at risk.
+The fix was the proven one: swap the whole cluster for the VM's clean-shutdown copy (`pg_controldata`: `shut down`, checkpoint 5/1D7025A0). Cost: `immich` and `dawarich` database state rolled back to the VM shutdown (Dec 28 15:22 EST — the copied cluster's mtime) — the corrupt-but-online window's writes are gone; photos on `/mnt/immich` were never at risk.
 
 The outage was silent to every alert except uptime-kuma: the `immich@file` traefik target has **no `healthCheck`**, so `traefik-backend-down` is structurally blind to it (`traefik_service_server_up` has no immich series at all). Follow-up: add a healthcheck (`docs/issues/21-…`).
 

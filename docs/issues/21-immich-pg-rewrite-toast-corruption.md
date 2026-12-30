@@ -26,8 +26,8 @@ batches ~25 h) was fixed in the same session.
       verified healthy since 2026-12-30 15:20; the renames were the recovery pass's
       doing and are safe to remove now.
 - [ ] **Verify dawarich** — its DB (26 MB) rolled back to the VM-shutdown state
-      (Dec 28 15:41 EST) along with immich; confirm it's functioning and nothing
-      written in the lost window matters.
+      (Dec 28 15:22 EST, the copied cluster's mtime) along with immich; confirm
+      it's functioning and nothing written in the lost window matters.
 - [ ] **Keep `/var/lib/postgresql/17.mixed-20261230`** until comfortable (post-GATE
       2.12 retention at least), then the user decides its fate. It is on the root
       drive, not the pool — the "never delete TrueNAS data" rule does not cover it,

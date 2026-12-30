@@ -237,7 +237,8 @@ UPS: mode MASTER, no driver configured (presumably nothing wired).
   the VM's clean-shutdown copy from `/mnt/melon-old` (the forgejo/bookorbit
   pattern, `pg_controldata` verified `shut down` first); the corrupt cluster is
   preserved as `/var/lib/postgresql/17.mixed-20261230`. Cost: immich + dawarich
-  DB state reset to VM shutdown (Dec 28 15:41 EST). Verified: :2283 ping 200,
+  DB state reset to VM shutdown (Dec 28 15:22 EST — the copied cluster's mtime).
+  Verified: :2283 ping 200,
   NRestarts=0, telemetry 8081/8082 up, uptime-kuma monitor #7 green. (Note: the
   live immich uid is **995**, not the 979 the 2.9 chown used — the uid-shift
   storm; pinning is the open issue-19/21 follow-up. Full write-up:

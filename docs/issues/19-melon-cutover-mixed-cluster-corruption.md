@@ -103,16 +103,21 @@ Per-service outcomes:
 - [ ] **Transmission boot-ordering** — `transmission.service` dependency-fails
   at boot while `vpn-confinement-netns@pia` builds; add the ordering so it
   retries/waits instead of failing.
-- [ ] **Deploy `scrape_timeout = "60s"`** on the exportarr job
-  (`generic/server/visibility.nix`, working tree) — lidarr's exporter shows
-  `up=0` on the 10 s timeout until it lands.
+- [x] **Deploy `scrape_timeout = "60s"`** on the exportarr job — deployed
+  2026-12-30 (switch 14:39 EST). Necessary but not sufficient: the queue sweep
+  (~135 pages × ~4 s) takes ~10 min, so no timeout completes; the target should
+  self-heal as lidarr drains its import backlog (plan 2.12 entry).
 - [ ] Cleanup (after the user is comfortable): `/root/audiomuse-recovery-backup`,
   `/root/forgejo-recovery`, `/var/lib/forgejo/postgres.fresh-empty`,
   `/var/lib/bookorbit/postgres/pgdata.mixed`,
   `/var/lib/bookorbit/pgdata.backup-20261230`, and the
   `audiomusedb_corrupt` database in audiomuse-postgres.
-- [ ] Post-incident report under `docs/reports/` (this issue is the tracking
-  entry; the report should carry the full timeline).
+- [x] Post-incident report: `docs/reports/2026-12-30-melon-mixed-cluster-recovery.md`.
+- [ ] **Commit the 2.11 `boot.zfs.extraPools = [ "main" ]` uncomment on melon** —
+  it exists only as an uncommitted working-tree edit (`generic/server/zfs.nix`):
+  a reboot without it drops the pool import. (The immich/loki leftovers —
+  `wal.broken-*`, `/var/lib/postgresql/17.mixed-20261230` — are tracked in
+  `docs/issues/21-…`.)
 
 ### Verification
 
