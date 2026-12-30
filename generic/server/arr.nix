@@ -276,6 +276,24 @@ in
     ];
   };
 
+  # The netns build resolves the openvpn remotes host-side (getent ahostsv4)
+  # before the tunnel exists and hard-fails when DNS isn't up yet — the
+  # 2026-12-28 cutover boot failed it at 19:02:43 ("could not resolve openvpn
+  # remote ca-montreal.privacy.network"), which cancelled transmission's
+  # start job with result 'dependency' (never re-queued — the issue-10 class)
+  # until a manual start 2026-12-30 09:54. Wait for the network instead of
+  # failing. The upholds cover the residual case where either unit still
+  # fails later at boot: once active, the unit re-pulls transmission if its
+  # job was cancelled (same rationale as uptime.nix's mariadb uphold).
+  systemd.services."vpn-confinement-netns@pia" = {
+    wants = [ "network-online.target" ];
+    after = [ "network-online.target" ];
+    upholds = [ "transmission.service" ];
+  };
+  systemd.services."vpn-confinement-openvpn@pia".upholds = [
+    "transmission.service"
+  ];
+
   systemd.services.pia-port-forward = {
     description = "PIA port-forward keepalive (runs inside the pia namespace)";
     wantedBy = [ "vpn-confinement-openvpn@pia.service" ];

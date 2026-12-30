@@ -95,14 +95,22 @@ Per-service outcomes:
 
 ### Remaining follow-ups (repo-level)
 
-- [ ] **Pin the module uids in the flake** to the current live values — deleting
-  `calibre.nix` (1.5) changed the user set, which shifted auto-allocated static
-  uids under the rsynced state (the ownership storm: jellyfin/immich/navidrome/
-  postgres/caches). `uid-map` only pins module-pinned uids; anything that isn't
-  explicitly pinned will shift again on the next user-set change.
-- [ ] **Transmission boot-ordering** — `transmission.service` dependency-fails
-  at boot while `vpn-confinement-netns@pia` builds; add the ordering so it
-  retries/waits instead of failing.
+- [x] **Pin the module uids in the flake** to the current live values —
+  `generic/server/uid-pins.nix` pins every config-created melon user that
+  nixpkgs doesn't fix (radarr/sonarr/lidarr/transmission/postgres/media,
+  grafana/prometheus, nixbld are nixpkgs-fixed) to the live `/etc/passwd`
+  values, verified 2026-12-30 against melon (`nix eval` diff = all match).
+  Working tree; commit + switch pending.
+- [x] **Transmission boot-ordering** — forensics: the 2026-12-28 cutover boot
+  failed the netns build at 19:02:43 on host-side DNS (`could not resolve
+  openvpn remote ca-montreal.privacy.network`), which cancelled
+  `transmission.service` with result `dependency` (never re-queued) until a
+  manual start 2026-12-30 09:54; the netns only succeeded at 19:15:01 when the
+  `*:0/15` port-forward timer re-pulled the chain. Fix in `arr.nix`: the netns
+  unit now `wants`/`after` `network-online.target`, and both the netns and
+  openvpn units `uphold` transmission so a later activation re-pulls a
+  cancelled job (the uptime.nix mariadb pattern). Working tree; commit +
+  switch pending.
 - [x] **Deploy `scrape_timeout = "60s"`** on the exportarr job — deployed
   2026-12-30 (switch 14:39 EST). Necessary but not sufficient: the queue sweep
   (~135 pages × ~4 s) takes ~10 min, so no timeout completes; the target should
@@ -113,11 +121,11 @@ Per-service outcomes:
   `/var/lib/bookorbit/pgdata.backup-20261230`, and the
   `audiomusedb_corrupt` database in audiomuse-postgres.
 - [x] Post-incident report: `docs/reports/2026-12-30-melon-mixed-cluster-recovery.md`.
-- [ ] **Commit the 2.11 `boot.zfs.extraPools = [ "main" ]` uncomment on melon** —
-  it exists only as an uncommitted working-tree edit (`generic/server/zfs.nix`):
-  a reboot without it drops the pool import. (The immich/loki leftovers —
-  `wal.broken-*`, `/var/lib/postgresql/17.mixed-20261230` — are tracked in
-  `docs/issues/21-…`.)
+- [x] **`boot.zfs.extraPools = [ "main" ]` on melon** — uncommented in
+  `generic/server/zfs.nix` (2026-12-30, working tree). Commit + switch before
+  the next reboot: a reboot without the boot-time pool import drops the pool.
+  (The immich/loki leftovers — `wal.broken-*`,
+  `/var/lib/postgresql/17.mixed-20261230` — are tracked in `docs/issues/21-…`.)
 
 ### Verification
 

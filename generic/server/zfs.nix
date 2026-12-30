@@ -13,7 +13,9 @@
     # the only priority that wins; mkDefault loses regardless of import order.
     kernelPackages = lib.mkForce pkgs.linuxPackages;
     zfs.extraPools = [
-      # "main" # 2.11: uncomment for boot-time pool import
+      # Boot-time pool import: a reboot without a prior `zpool import` drops
+      # the pool (2026-12-30, issue 19 follow-up).
+      "main"
     ];
   };
   # SCALE's hostid — the cutover pool import succeeds without -f.

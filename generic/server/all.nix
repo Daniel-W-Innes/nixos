@@ -7,6 +7,7 @@ _:
     ./lidarr-search-drip.nix
     ./visibility.nix
     ./smb.nix
+    ./uid-pins.nix
     ./dawarich.nix
     ./bookorbit.nix
     ./blunderbase.nix
