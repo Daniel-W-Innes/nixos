@@ -14,6 +14,11 @@
   # are the live /etc/passwd values post-recovery (2026-12-30), so the next
   # user-set change (or a fresh install without the uid-map) cannot move
   # anything. Keep them in sync with /etc/passwd when adding services.
+  #
+  # systemd-oom and wpa_supplicant also pin `group`: nixpkgs defines these
+  # users (group + isSystemUser) only when systemd.oomd / networking.wireless
+  # are enabled, and the VM test force-disables oomd (tests/vm-test-module.nix).
+  # A uid-only def then trips the 26.05 "group is unset" assertion.
   users.groups = {
     avahi.gid = 999;
     dawarich.gid = 998;
@@ -59,9 +64,11 @@
     searx.uid = 981;
     sshd.uid = 980;
     systemd-oom.uid = 979;
+    systemd-oom.group = "systemd-oom";
     traefik.uid = 978;
     unpoller-exporter.uid = 977;
     uptime-kuma.uid = 976;
     wpa_supplicant.uid = 975;
+    wpa_supplicant.group = "wpa_supplicant";
   };
 }
