@@ -71,6 +71,24 @@
   signatures that are NOT corruption: `SQLite error (1): near "SHOW"` (arr
   postgres-detection probe) and one `error (17): database schema has changed`
   burst (tasks holding prepared statements across the migration).
+- **SQLite split-brain — db files moved out from under a running process**
+  (navidrome 2026-12-31, `docs/reports/2026-12-31-navidrome-db-move.md`): a fix
+  script re-run `mv`ed the live `navidrome.db*` aside while the service was
+  mid-scan, and the follow-up `systemctl start` was a no-op on the active unit.
+  Signature: `no such table: <every table>` (sqliteCode=1 SQLITE_ERROR) storm
+  while the unit shows `NRestarts=0` and an old MainPID — SQLite opens by path
+  per connection, so new connections silently create a fresh empty file while
+  pooled connections keep the old inode; the data dir mtime marks the moment
+  the empty file was created. Metrics tell: navidrome's `db_model_totals`
+  gauge is written only at start and after scans (NOT a scrape-time
+  collector), so a frozen value is NOT proof of a healthy DB —
+  `model="user" == 0` is the no-login signature; auth 500s log
+  `no such table: user`. **Rules: never `mv` SQLite files under a running
+  unit (stop it first); `systemctl start` does not restart an active unit —
+  use `restart`.** Fix = the error-11 sequence above (stop → probe copies →
+  snapshot pair from `/mnt/melon-old/var/lib/<svc>/` → `wal_checkpoint(TRUNCATE)`
+  → install db only → chown → start). Reference script + transcript:
+  `/tmp/navidrome-recovery.sh` / `/tmp/navidrome-recovery-*.out` on melon.
 - **Loki WAL / alloy drop signature**: alloy `level=error "final error sending
   batch, no retries left, dropping data" … status=500 … create new segment file:
   open wal/00000001: no such file or directory` = loki's `wal/` dir is missing

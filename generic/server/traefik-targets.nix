@@ -110,6 +110,13 @@ in
     in
     {
       inherit enable host port;
+      healthCheck = {
+        # /rest/ping answers 200 even with a broken DB (Subsonic error XML), so
+        # this only catches a dead HTTP server — the DB-level signal is the
+        # navidrome-no-admin-user rule in visibility.nix (2026-12-31 incident).
+        path = "/rest/ping";
+        interval = "10s";
+      };
     };
   audiomuse = {
     inherit (config.services.audiomuse) enable port;

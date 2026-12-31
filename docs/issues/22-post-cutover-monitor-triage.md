@@ -48,6 +48,28 @@ journal (postgres-probe `SHOW server_version`, one error-17 schema-changed
 burst, indexer catch-up timeouts). Decoder: SQLite section of
 `docs/debug/postgres.md`.
 
+### Navidrome — RESOLVED 2026-12-31 (SQLite DB moved out from under a running unit)
+
+Navidrome was never in this triage table and broke silently. Same 12-29
+re-rsync corruption class, different ending: the re-rsync mixed the VM-era
+`navidrome.db`(+wal) onto the metal's fresh empty DB → first open after the
+15:37:43 EST restart batch died with `database disk image is malformed` (error
+11, the readarr class). The 15:59 fix script moved it aside (fresh schema; a
+scan imported 5,151 tracks in 3m20s), then a 16:02:29 partial re-run of the fix
+script moved the live DB files out from under the running process, and the
+16:03:19 "restart" used `systemctl start` — a no-op on an active unit. From
+16:02:43 EST every new SQLite connection hit a fresh schema-less file:
+`no such table: <all>` storm (~2.9k/h), login 500s (`no such table: user`),
+`db_model_totals` frozen (media 5151, user 0) until 12-31 16:14 EST. Fix:
+`/tmp/navidrome-recovery.sh` — the snapshot pair from
+`/mnt/melon-old/var/lib/navidrome/` proved clean with users=2 →
+checkpoint(TRUNCATE) → install db only → chown 989:987 → restart. Verified
+user=2, media 71,497 climbing via initial scan, zero errors. Details:
+`docs/reports/2026-12-31-navidrome-db-move.md`; decoder in the SQLite section
+of `docs/debug/postgres.md`. Alerting added: `navidrome-down` +
+`navidrome-no-admin-user` rules plus a traefik healthCheck (the user=0 rule
+would have caught this 2.5 days early).
+
 ### gitea-runner note
 
 `gitea-runner-melon.service` had a restart loop 2026-12-29 20:55–21:01 EST
@@ -59,6 +81,8 @@ stopped climbing before closing this.
 
 - [x] **Readarr**: RESOLVED 2026-12-31 — SQLite mixed db/WAL corruption, restored
       from the `/mnt/melon-old` snapshot pair (see above).
+- [x] **Navidrome**: RESOLVED 2026-12-31 — SQLite split-brain, restored from the
+      `/mnt/melon-old` snapshot pair (see above).
 - [ ] **Stalwart**: confirm the app is up (`stalwart.service` or container) and
       find the correct healthz path for stalwart 1.x; update the monitor URL in
       uptime-kuma (state DB, not the flake).

@@ -711,6 +711,72 @@
                   annotations.description = "The arr API behind this exporter is starved or the exporter is down. Decoder: docs/debug/lidarr.md.";
                   labels.severity = "critical";
                 }
+                {
+                  uid = "navidrome-down";
+                  title = "Navidrome down";
+                  condition = "A";
+                  data = [
+                    {
+                      refId = "A";
+                      datasourceUid = "PBFA97CFB590B2093";
+                      model = {
+                        expr = "up{job=\"navidrome\"} == bool 0";
+                        instant = true;
+                        range = false;
+                        refId = "A";
+                        datasource = {
+                          type = "prometheus";
+                          uid = "PBFA97CFB590B2093";
+                        };
+                      };
+                      relativeTimeRange = {
+                        from = 300;
+                        to = 0;
+                      };
+                    }
+                  ];
+                  noDataState = "OK";
+                  execErrState = "KeepLast";
+                  for = "5m";
+                  annotations.summary = "navidrome is not scrapeable on {{ $labels.instance }}";
+                  labels.severity = "critical";
+                }
+                {
+                  # A healthy navidrome always has >= 1 user in its DB; the
+                  # 2026-12-31 incident's signature was user=0 (schema-less DB:
+                  # login 500s, frozen db_model_totals) for 2.5 days unseen.
+                  # `== 0` is fine here (a gauge always exists while up=1), but
+                  # keep the bool convention anyway. 30m grace covers the
+                  # first-run wizard on a fresh install.
+                  uid = "navidrome-no-admin-user";
+                  title = "Navidrome has no users in its database";
+                  condition = "A";
+                  data = [
+                    {
+                      refId = "A";
+                      datasourceUid = "PBFA97CFB590B2093";
+                      model = {
+                        expr = "db_model_totals{job=\"navidrome\",model=\"user\"} == bool 0";
+                        instant = true;
+                        range = false;
+                        refId = "A";
+                        datasource = {
+                          type = "prometheus";
+                          uid = "PBFA97CFB590B2093";
+                        };
+                      };
+                      relativeTimeRange = {
+                        from = 300;
+                        to = 0;
+                      };
+                    }
+                  ];
+                  noDataState = "OK";
+                  execErrState = "KeepLast";
+                  for = "30m";
+                  annotations.summary = "navidrome's database has no user rows: nobody can log in (empty/broken DB). Decoder: docs/debug/postgres.md (SQLite split-brain).";
+                  labels.severity = "critical";
+                }
               ];
             }
           ];
