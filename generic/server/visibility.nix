@@ -792,6 +792,7 @@
               targets = [
                 "cucamelon.lc.brotherwolf.ca:9633"
                 "onion.lc.brotherwolf.ca:9633"
+                "localhost:9633"
               ];
             }
           ];
