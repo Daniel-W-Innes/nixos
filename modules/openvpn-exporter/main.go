@@ -48,10 +48,14 @@ func scrape() {
 		switch {
 		case strings.HasPrefix(line, "Updated,"):
 			value := strings.TrimPrefix(line, "Updated,")
-			// OpenVPN 2.6 writes a Unix timestamp; accept the older
-			// asctime layout as well.
+			// OpenVPN 2.6 writes local time as "2006-01-02 15:04:05"
+			// (verified 2026-12-31 on melon); accept a Unix epoch and
+			// the older asctime layout as well.
 			if ts, err := strconv.ParseInt(value, 10, 64); err == nil {
 				updateTime = float64(ts)
+				scraped = true
+			} else if ts, err := time.ParseInLocation("2006-01-02 15:04:05", value, time.Local); err == nil {
+				updateTime = float64(ts.Unix())
 				scraped = true
 			} else if ts, err := time.Parse("Mon Jan 2 15:04:05 2006", value); err == nil {
 				updateTime = float64(ts.Unix())
