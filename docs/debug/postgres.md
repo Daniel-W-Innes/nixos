@@ -50,6 +50,27 @@
   pg_rewrite WHERE ev_class = '<view>'::regclass;` then `DROP VIEW` + recreate —
   a plain DELETE never reads the toast value, so it skips the corruption; but
   more torn chunks elsewhere means whack-a-mole, so the swap is the fallback.
+- **SQLite corruption — the arr-stack analogue of the mixed class** (readarr
+  2026-12-31, `docs/issues/22-…`): the 12-29 re-rsync of `/var` dropped the
+  snapshot's `readarr.db-wal` (337 frames) next to the live first-boot
+  `readarr.db` (different base — 1.46 MB live vs 1.80 MB snapshot) → replaying a
+  foreign WAL onto the wrong base db = `SQLite error (11): database disk image
+  is malformed in "PRAGMA cache_size=-20000"` every ~10 s. Distinguish from the
+  known-noise lock storms: **error 5 `database is locked` = contention (noise);
+  error 11 = corruption (real)**. The fix that works: stop the app, move the
+  corrupt db/-wal/-shm aside (`corrupt-<date>/`, preserve), test candidates on
+  **copies** with `sqlite3 <copy> 'PRAGMA integrity_check;'` (opens read-write so
+  any -wal replays into the copy — never integrity_check the live file), then
+  `PRAGMA wal_checkpoint(TRUNCATE)` the winning copy and install just the db (no
+  -wal). Candidate order: deleted-inode fd rescue (`ls -l /proc/<pid>/fd | grep
+  deleted` — only pre-stop) → `/mnt/melon-old/var/lib/<svc>/` db+wal pair →
+  newest `Backups/scheduled/*.zip`. Cost: rollback to the snapshot (Dec 28 15:22
+  EST). Reference script: `/tmp/readarr-recovery.sh` + result log on melon.
+  sqlite3/unzip are not on PATH — use the store paths
+  (`ls /nix/store/*-sqlite-*/bin/sqlite3`). Post-restore startup transient
+  signatures that are NOT corruption: `SQLite error (1): near "SHOW"` (arr
+  postgres-detection probe) and one `error (17): database schema has changed`
+  burst (tasks holding prepared statements across the migration).
 - **Loki WAL / alloy drop signature**: alloy `level=error "final error sending
   batch, no retries left, dropping data" … status=500 … create new segment file:
   open wal/00000001: no such file or directory` = loki's `wal/` dir is missing
