@@ -46,6 +46,10 @@ let
     # network, which does not exist in the restricted-network VM, so the
     # namespace units fail with a dependency error.
     ".*(pia-port-forward|vpn-confinement).*"
+    # melon's boot.zfs.extraPools imports the real "main" pool at boot; the
+    # VM disk image has no pool (datasets mount on bare metal via the pool
+    # import), so every zfs/zed unit fails or waits pointlessly.
+    "^(zfs|zed).*"
     ".*(immich|audiomuse|bookorbit|blunderbase|dawarich|searx|meilisearch|calibre|jellyfin|navidrome).*"
     ".*(grafana|loki|tempo|alloy|influxdb|gotify|alertmanager|uptime|kuma).*"
     ".*exportarr.*"
